@@ -294,18 +294,36 @@ export class StoryDB {
     });
   }
 
-  async saveToDisk() {
+async saveToDisk(forceSaveAs = false, customFilename = "story_state.json") {
     const json = JSON.stringify(this.state, null, 2);
-    if (this.fileHandle) {
+
+    // 1. Desktop Chromium (Windows, Linux, ChromeOS): bind or re-bind file handle
+    if ("showSaveFilePicker" in window) {
+      if (!this.fileHandle || forceSaveAs) {
+        this.fileHandle = await window.showSaveFilePicker({
+          suggestedName: customFilename,
+          types: [{ description: "Story State JSON", accept: { "application/json": [".json"] } }]
+        });
+      }
       const writable = await this.fileHandle.createWritable();
       await writable.write(json);
       await writable.close();
-      return;
+      return this.fileHandle.name;
     }
+
+    // 2. Android / Firefox fallback: prompt for filename on Save As
+    let filename = customFilename;
+    if (forceSaveAs) {
+      const entered = prompt("Save local JSON as:", customFilename);
+      if (!entered) return null;
+      filename = entered.endsWith(".json") ? entered : `${entered}.json`;
+    }
+
     const blob = new Blob([json], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "story_state.json";
+    a.download = filename;
     a.click();
+    return filename;
   }
 }
