@@ -150,3 +150,118 @@ th { background: var(--panel); color: var(--muted); position: sticky; top: 0; }
   .workspace.active { grid-template-columns: 1fr; overflow-y: auto; }
   .pane { border-right: none; border-bottom: 1px solid var(--border); min-height: 320px; }
 }
+/* Manuscript (.md) Workspace */
+.md-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--panel, #161b22);
+  border-bottom: 1px solid var(--border, #30363d);
+}
+
+.md-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.md-mode-btn.active {
+  background: var(--accent, #1f6feb);
+  color: #fff;
+  border-color: var(--accent, #1f6feb);
+}
+
+.md-workspace {
+  display: grid;
+  height: calc(100vh - 155px);
+  min-height: 460px;
+}
+
+.md-workspace.mode-split {
+  grid-template-columns: 220px 1fr 1fr;
+}
+
+.md-workspace.mode-edit {
+  grid-template-columns: 220px 1fr;
+}
+
+.md-workspace.mode-edit .md-preview-pane {
+  display: none;
+}
+
+.md-workspace.mode-preview {
+  grid-template-columns: 220px 1fr;
+}
+
+.md-workspace.mode-preview .md-editor-pane {
+  display: none;
+}
+
+.md-outline-pane {
+  border-right: 1px solid var(--border, #30363d);
+  overflow-y: auto;
+}
+
+.md-lvl-2 { padding-left: 14px; }
+.md-lvl-3 { padding-left: 26px; font-size: 0.9em; }
+.md-lvl-4 { padding-left: 38px; font-size: 0.85em; }
+
+.md-editor-pane {
+  display: flex;
+  border-right: 1px solid var(--border, #30363d);
+}
+
+.md-editor-textarea {
+  width: 100%;
+  height: 100%;
+  resize: none;
+  border: none;
+  outline: none;
+  padding: 18px 20px;
+  background: var(--bg, #0d1117);
+  color: var(--text, #e6edf3);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.95rem;
+  line-height: 1.65;
+}
+
+.md-preview-pane {
+  padding: 20px 28px;
+  overflow-y: auto;
+  line-height: 1.7;
+  max-width: 78ch;
+}
+
+.md-preview-pane h1,
+.md-preview-pane h2,
+.md-preview-pane h3 {
+  margin-top: 1.4em;
+  margin-bottom: 0.5em;
+  border-bottom: 1px solid var(--border, #30363d);
+  padding-bottom: 4px;
+}
+
+.md-preview-pane blockquote {
+  margin: 12px 0;
+  padding: 6px 14px;
+  border-left: 3px solid var(--accent, #1f6feb);
+  color: var(--muted, #8b949e);
+}
+
+@media (max-width: 900px) {
+  .md-workspace.mode-split {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+  .md-outline-pane {
+    max-height: 160px;
+    border-right: none;
+    border-bottom: 1px solid var(--border, #30363d);
+  }
+  .md-editor-textarea {
+    min-height: 320px;
+  }
+}
