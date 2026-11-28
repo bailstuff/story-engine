@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>StoryEngine — Relational Narrative Outliner</title>
   <link rel="stylesheet" href="styles.css" />
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="https://alcdn.msauth.net/browser/2.38.3/js/msal-browser.min.js" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -20,7 +22,10 @@
       <button class="tab-btn" data-view="layers">Clue &amp; Layer Ledger</button>
       <button class="tab-btn" data-view="rules">Rules &amp; Audit</button>
     </nav>
-
+  <select id="cloud-provider" title="Choose Cloud Storage">
+    <option value="google">Google Drive</option>
+    <option value="onedrive">Microsoft OneDrive</option>
+  </select>
   <div class="file-actions">
       <button id="btn-new" title="Start fresh empty state">New</button>
       <button id="btn-drive-open" title="Load from Google Drive">Drive Open</button>
