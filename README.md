@@ -7,3 +7,4 @@ A lightweight, browser-based relational story engine for managing `Novel`, `Char
 - **Local Development:** Because ES Modules (`type="module"`) require HTTP(S), run a local static server from the repo root:
   ```bash
   python3 -m http.server 8080# story-engine
+https://bailstuff.github.io/story-engine/]
