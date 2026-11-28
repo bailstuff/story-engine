@@ -383,5 +383,64 @@ document.getElementById("btn-export-md").addEventListener("click", () => {
   a.download = "Story_Bible_Export.md";
   a.click();
 });
+document.getElementById("btn-drive-open").addEventListener("click", async () => {
+  try {
+    const { data, fileName } = await drive.loadState();
+    db.state = db.normalizeState(data);
+    db.fileHandle = null;
+    selected = { table: "novel", pk: "NOV_01" };
+    setStorageTarget(`Drive: ${fileName}`);
+    markDirty(false);
+    renderAll();
+  } catch (err) {
+    alert(`Drive Open: ${err.message}`);
+  }
+});
 
+document.getElementById("btn-drive-save").addEventListener("click", async () => {
+  try {
+    const savedName = await drive.saveState(db.state);
+    setStorageTarget(`Drive: ${savedName}`);
+    markDirty(false);
+  } catch (err) {
+    alert(`Drive Save: ${err.message}`);
+  }
+});
+
+document.getElementById("btn-drive-save-as").addEventListener("click", async () => {
+  const suggested = drive.fileName.replace(/\.json$/i, "_copy.json");
+  const nextName = prompt("Save new file on Google Drive as:", suggested);
+  if (!nextName) return;
+  try {
+    const savedName = await drive.saveStateAs(db.state, nextName.trim());
+    setStorageTarget(`Drive: ${savedName}`);
+    markDirty(false);
+  } catch (err) {
+    alert(`Drive Save As: ${err.message}`);
+  }
+});
+
+document.getElementById("btn-save").addEventListener("click", async () => {
+  try {
+    const savedName = await db.saveToDisk(false);
+    if (savedName) {
+      setStorageTarget(`Local: ${savedName}`);
+      markDirty(false);
+    }
+  } catch (err) {
+    if (err.name !== "AbortError") alert(`Local Save: ${err.message}`);
+  }
+});
+
+document.getElementById("btn-save-as").addEventListener("click", async () => {
+  try {
+    const savedName = await db.saveToDisk(true, "story_state_copy.json");
+    if (savedName) {
+      setStorageTarget(`Local: ${savedName}`);
+      markDirty(false);
+    }
+  } catch (err) {
+    if (err.name !== "AbortError") alert(`Local Save As: ${err.message}`);
+  }
+});
 renderAll();
