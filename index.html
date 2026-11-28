@@ -5,9 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>StoryEngine — Relational Story Outliner</title>
   <link rel="stylesheet" href="./styles.css" />
-  <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <!--<script src="https://alcdn.msauth.net/browser/2.38.3/js/msal-browser.min.js" defer></script>-->
-  <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.4/lib/msal-browser.min.js" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -25,23 +22,13 @@
         <button type="button" class="tab-btn" data-view="layers">Clue &amp; Layer Ledger</button>
         <button type="button" class="tab-btn" data-view="rules">Rules &amp; Audit</button>
       </nav>
-
-      <div class="provider-group">
-        <select id="cloud-provider" title="Choose Cloud Storage Provider">
-          <option value="google">Google Drive</option>
-          <option value="onedrive">Microsoft OneDrive</option>
-        </select>
-      </div>
     </div>
 
     <div class="toolbar-row">
       <button type="button" id="btn-new">New</button>
-      <button type="button" id="btn-drive-open" title="Load from Cloud Storage">Drive Open</button>
-      <button type="button" id="btn-drive-save" class="primary" title="Save to Cloud Storage">Drive Save</button>
-      <button type="button" id="btn-drive-save-as" title="Save New File to Cloud Storage">Drive Save As</button>
-      <button type="button" id="btn-open" title="Open Local JSON File">Local Open</button>
-      <button type="button" id="btn-save" title="Save Local JSON File">Local Save</button>
-      <button type="button" id="btn-save-as" title="Save As Local JSON File">Local Save As</button>
+      <button type="button" id="btn-open" title="Open Local JSON File">Open</button>
+      <button type="button" id="btn-save" class="primary" title="Save Local JSON File">Save</button>
+      <button type="button" id="btn-save-as" title="Save As Local JSON File">Save As</button>
       <button type="button" id="btn-export-md" title="Download Markdown Story Bible">Export .md</button>
     </div>
   </header>
