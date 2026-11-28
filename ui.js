@@ -1,6 +1,9 @@
 import { StoryDB, SCHEMA_RULES, createEmptyState } from "./db.js";
+import { MarkdownManager } from "./markdown.js";
 
 const db = new StoryDB();
+const mdDoc = new MarkdownManager();
+
 let selected = { table: "novel", pk: "NOV_01" };
 let isDirty = false;
 
@@ -16,7 +19,14 @@ const els = {
   layersReport: document.getElementById("layers-report"),
   layerFilter: document.getElementById("layer-filter"),
   rulesReport: document.getElementById("rules-report"),
-  storageTarget: document.getElementById("storage-target")
+  storageTarget: document.getElementById("storage-target"),
+  mdWorkspace: document.getElementById("md-workspace"),
+  mdEditor: document.getElementById("md-editor"),
+  mdPreview: document.getElementById("md-preview"),
+  mdOutline: document.getElementById("md-outline-list"),
+  mdFileStatus: document.getElementById("md-file-status"),
+  mdWordCount: document.getElementById("md-word-count"),
+  mdInsertTag: document.getElementById("md-insert-tag")
 };
 
 function markDirty(dirty = true) {
@@ -234,6 +244,7 @@ function syncFormToDB(form, table, pk) {
   markDirty();
   renderTree();
   renderInspector();
+  refreshTagInserter();
 }
 
 function renderInspector() {
@@ -322,14 +333,81 @@ function renderReports() {
   }
 }
 
+function refreshTagInserter() {
+  if (!els.mdInsertTag) return;
+  const groups = [
+    ["characters", "Characters", r => r.primary_alias_operational_name || r.legal_name],
+    ["scenes", "Scenes", r => r.title || `Scene ${r.scene_number}`],
+    ["beats", "Beats", r => r.title],
+    ["layers", "Layers", r => `[${r.type}] ${r.title}`],
+    ["timeline", "Timeline", r => r.timeline_position],
+    ["rules", "Rules", r => r.title]
+  ];
+
+  let optionsHTML = `<option value="">Insert Story Tag...</option>`;
+  for (const [tbl, label, nameFn] of groups) {
+    const entries = Object.entries(db.state[tbl] || {});
+    if (entries.length === 0) continue;
+    optionsHTML += `<optgroup label="${label}">`;
+    for (const [pk, row] of entries) {
+      const desc = escapeHTML(nameFn(row) || "");
+      optionsHTML += `<option value="${pk}">${pk}${desc ? ` — ${desc}` : ""}</option>`;
+    }
+    optionsHTML += `</optgroup>`;
+  }
+  els.mdInsertTag.innerHTML = optionsHTML;
+}
+
+function renderManuscript() {
+  if (els.mdPreview) {
+    els.mdPreview.innerHTML = mdDoc.toHTML();
+  }
+
+  if (els.mdFileStatus) {
+    els.mdFileStatus.textContent = mdDoc.isDirty ? `${mdDoc.fileName} *` : mdDoc.fileName;
+    els.mdFileStatus.className = mdDoc.isDirty ? "status-dirty" : "status-clean";
+  }
+
+  if (els.mdWordCount) {
+    const { words, lines } = mdDoc.getStats();
+    els.mdWordCount.textContent = `${words.toLocaleString()} words • ${lines} lines`;
+  }
+
+  if (els.mdOutline) {
+    const headings = mdDoc.getHeadings();
+    els.mdOutline.innerHTML = headings.length
+      ? headings
+          .map(
+            h =>
+              `<div class="tree-leaf md-outline-item md-lvl-${h.level}" data-offset="${h.offset}" data-target-id="${h.id}">${escapeHTML(h.title)}</div>`
+          )
+          .join("")
+      : `<p class="muted">Add <code>#</code> headings in your Markdown to navigate sections.</p>`;
+
+    els.mdOutline.querySelectorAll(".md-outline-item").forEach(item => {
+      item.addEventListener("click", () => {
+        const offset = Number(item.dataset.offset) || 0;
+        if (els.mdEditor) {
+          els.mdEditor.focus();
+          els.mdEditor.setSelectionRange(offset, offset);
+        }
+        const previewEl = document.getElementById(item.dataset.targetId);
+        previewEl?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+  }
+}
+
 function renderAll() {
   renderTree();
   renderEditor();
   renderInspector();
   renderReports();
+  refreshTagInserter();
+  renderManuscript();
 }
 
-// Event Bindings
+// Event Bindings — Relational Outliner
 els.quickAdd?.addEventListener("change", () => {
   const table = els.quickAdd.value;
   els.quickAdd.value = "";
@@ -351,7 +429,11 @@ document.querySelectorAll(".tab-btn").forEach(btn => {
     const targetView = btn.dataset.view;
     document.querySelectorAll(".workspace, .report-view").forEach(v => v.classList.remove("active"));
     document.getElementById(`view-${targetView}`)?.classList.add("active");
-    renderReports();
+    if (targetView === "manuscript") {
+      renderManuscript();
+    } else {
+      renderReports();
+    }
   });
 });
 
@@ -411,6 +493,93 @@ document.getElementById("btn-export-md")?.addEventListener("click", () => {
   a.href = URL.createObjectURL(blob);
   a.download = "Story_Bible_Export.md";
   a.click();
+});
+
+// Event Bindings — Manuscript (.md) Workspace
+els.mdEditor?.addEventListener("input", () => {
+  mdDoc.text = els.mdEditor.value;
+  mdDoc.isDirty = true;
+  renderManuscript();
+});
+
+els.mdEditor?.addEventListener("keydown", (e) => {
+  if (e.key === "Tab") {
+    e.preventDefault();
+    const start = els.mdEditor.selectionStart;
+    const end = els.mdEditor.selectionEnd;
+    els.mdEditor.value =
+      els.mdEditor.value.substring(0, start) + "  " + els.mdEditor.value.substring(end);
+    els.mdEditor.selectionStart = els.mdEditor.selectionEnd = start + 2;
+    mdDoc.text = els.mdEditor.value;
+    mdDoc.isDirty = true;
+    renderManuscript();
+  }
+});
+
+els.mdInsertTag?.addEventListener("change", () => {
+  const tag = els.mdInsertTag.value;
+  els.mdInsertTag.value = "";
+  if (!tag || !els.mdEditor) return;
+
+  const start = els.mdEditor.selectionStart ?? els.mdEditor.value.length;
+  const end = els.mdEditor.selectionEnd ?? start;
+  const insertion = `[${tag}]`;
+  els.mdEditor.value =
+    els.mdEditor.value.substring(0, start) + insertion + els.mdEditor.value.substring(end);
+  els.mdEditor.focus();
+  els.mdEditor.selectionStart = els.mdEditor.selectionEnd = start + insertion.length;
+  mdDoc.text = els.mdEditor.value;
+  mdDoc.isDirty = true;
+  renderManuscript();
+});
+
+document.querySelectorAll(".md-mode-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".md-mode-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    const mode = btn.dataset.mdMode;
+    if (els.mdWorkspace) {
+      els.mdWorkspace.className = `md-workspace mode-${mode}`;
+    }
+  });
+});
+
+document.getElementById("btn-md-new")?.addEventListener("click", () => {
+  if (mdDoc.isDirty && !confirm("Discard unsaved Markdown changes and start a blank file?")) return;
+  mdDoc.text = "";
+  mdDoc.fileName = "manuscript.md";
+  mdDoc.fileHandle = null;
+  mdDoc.isDirty = false;
+  if (els.mdEditor) els.mdEditor.value = "";
+  renderManuscript();
+});
+
+document.getElementById("btn-md-open")?.addEventListener("click", async () => {
+  try {
+    await mdDoc.openFromDisk();
+    if (els.mdEditor) els.mdEditor.value = mdDoc.text;
+    renderManuscript();
+  } catch (err) {
+    if (err.name !== "AbortError") alert(`Markdown Open failed: ${err.message}`);
+  }
+});
+
+document.getElementById("btn-md-save")?.addEventListener("click", async () => {
+  try {
+    await mdDoc.saveToDisk(false);
+    renderManuscript();
+  } catch (err) {
+    if (err.name !== "AbortError") alert(`Markdown Save failed: ${err.message}`);
+  }
+});
+
+document.getElementById("btn-md-save-as")?.addEventListener("click", async () => {
+  try {
+    await mdDoc.saveToDisk(true);
+    renderManuscript();
+  } catch (err) {
+    if (err.name !== "AbortError") alert(`Markdown Save As failed: ${err.message}`);
+  }
 });
 
 renderAll();
