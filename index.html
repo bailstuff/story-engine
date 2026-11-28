@@ -1,1 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StoryEngine — Relational Narrative Outliner</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <strong>StoryEngine</strong>
+      <span id="novel-badge" class="badge">NOV_01</span>
+      <span id="dirty-indicator" class="status-clean">Saved</span>
+    </div>
 
+    <nav class="view-tabs" aria-label="Workspace Views">
+      <button class="tab-btn active" data-view="editor">Tree &amp; Editor</button>
+      <button class="tab-btn" data-view="timeline">Timeline</button>
+      <button class="tab-btn" data-view="layers">Clue &amp; Layer Ledger</button>
+      <button class="tab-btn" data-view="rules">Rules &amp; Audit</button>
+    </nav>
+
+    <div class="file-actions">
+      <button id="btn-new" title="Initialize empty story_state.json">New</button>
+      <button id="btn-open" title="Load story_state.json">Open JSON</button>
+      <button id="btn-save" class="primary" title="Save story_state.json">Save JSON</button>
+      <button id="btn-export-md" title="Export portable Markdown">Export .md</button>
+    </div>
+  </header>
+
+  <!-- VIEW 1: 3-Pane Tree, Form & Context Inspector -->
+  <div id="view-editor" class="workspace active">
+    <aside class="pane pane-tree">
+      <div class="pane-header">
+        <h2>Structure &amp; Entities</h2>
+        <select id="quick-add-select" aria-label="Create New Record">
+          <option value="">+ Add Record...</option>
+          <option value="characters">+ Character (CHAR)</option>
+          <option value="acts">+ Act (ACT)</option>
+          <option value="chapters">+ Chapter (CHP)</option>
+          <option value="scenes">+ Scene (SC)</option>
+          <option value="scene_subs">+ Scene Sub (SUB)</option>
+          <option value="beats">+ Beat (BT)</option>
+          <option value="layers">+ Layer (LYR)</option>
+          <option value="timeline">+ Timeline Anchor (TM)</option>
+          <option value="rules">+ Rule (RL)</option>
+        </select>
+      </div>
+      <div id="tree-container" class="scroll-area"></div>
+    </aside>
+
+    <main class="pane pane-editor">
+      <div class="pane-header">
+        <h2 id="editor-heading">Select or Create a Record</h2>
+        <div id="editor-actions"></div>
+      </div>
+      <div id="form-container" class="scroll-area">
+        <p class="muted">Choose any node in the left tree or create a new record above.</p>
+      </div>
+    </main>
+
+    <section class="pane pane-inspector">
+      <div class="pane-header">
+        <h2>Relational Context</h2>
+      </div>
+      <div id="inspector-container" class="scroll-area">
+        <p class="muted">Linked beats, layers, timeline anchors, and active rules appear here.</p>
+      </div>
+    </section>
+  </div>
+
+  <!-- VIEW 2: Chronological Timeline -->
+  <div id="view-timeline" class="report-view">
+    <div class="report-header">
+      <h2>Chronological Timeline Spine</h2>
+      <p class="muted">Sorted by numeric <code>sort_index</code> across all polymorphic targets.</p>
+    </div>
+    <div id="timeline-report" class="scroll-area"></div>
+  </div>
+
+  <!-- VIEW 3: Clue, Crumb & Reveal Ledger -->
+  <div id="view-layers" class="report-view">
+    <div class="report-header">
+      <h2>Information Ledger (Crumbs, Clues &amp; Reveals)</h2>
+      <select id="layer-filter">
+        <option value="ALL">All Layer Types</option>
+        <option value="Crumb">Crumbs Only</option>
+        <option value="Clue">Clues Only</option>
+        <option value="Reveal">Reveals Only</option>
+      </select>
+    </div>
+    <div id="layers-report" class="scroll-area"></div>
+  </div>
+
+  <!-- VIEW 4: Rules & Referential Integrity Audit -->
+  <div id="view-rules" class="report-view">
+    <div class="report-header">
+      <h2>Story Rules &amp; Relational Integrity Audit</h2>
+    </div>
+    <div id="rules-report" class="scroll-area"></div>
+  </div>
+
+  <script type="module" src="ui.js"></script>
+</body>
+</html>
