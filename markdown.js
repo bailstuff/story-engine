@@ -4,14 +4,27 @@ export class MarkdownManager {
     this.fileName = "manuscript.md";
     this.fileHandle = null;
     this.isDirty = false;
+    this.showMeta = true;
   }
 
   getStats() {
-    const trimmed = this.text.trim();
-    const words = trimmed ? trimmed.split(/\s+/).length : 0;
-    const chars = this.text.length;
-    const lines = this.text ? this.text.split("\n").length : 0;
-    return { words, chars, lines };
+    const lines = this.text ? this.text.split("\n") : [];
+    let proseWords = 0;
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("%") || line.startsWith("@")) continue;
+      const cleaned = line.replace(/^#{1,4}!?\s*/, "").trim();
+      if (cleaned) {
+        proseWords += cleaned.split(/\s+/).length;
+      }
+    }
+
+    return {
+      words: proseWords,
+      chars: this.text.length,
+      lines: lines.length
+    };
   }
 
   getHeadings() {
@@ -20,12 +33,12 @@ export class MarkdownManager {
     let offset = 0;
 
     lines.forEach((line, idx) => {
-      const match = line.match(/^(#{1,4})\s+(.+)$/);
+      const match = line.match(/^(#{1,4})(!?)\s+(.+)$/);
       if (match) {
         headings.push({
           id: `md-heading-${idx}`,
           level: match[1].length,
-          title: match[2].trim(),
+          title: match[3].trim(),
           offset
         });
       }
@@ -40,7 +53,7 @@ export class MarkdownManager {
       const [handle] = await window.showOpenFilePicker({
         types: [
           {
-            description: "Markdown & Story Files",
+            description: "Markdown & novelWriter Files",
             accept: { "text/markdown": [".md", ".nwd", ".markdown", ".txt"] }
           }
         ]
@@ -81,7 +94,7 @@ export class MarkdownManager {
           suggestedName: this.fileName || "manuscript.md",
           types: [
             {
-              description: "Markdown File",
+              description: "Markdown / novelWriter File",
               accept: { "text/markdown": [".md", ".nwd"] }
             }
           ]
@@ -122,13 +135,12 @@ export class MarkdownManager {
 
   formatInline(escapedLine) {
     return escapedLine
-      // Inline code
       .replace(/`([^`]+)`/g, "<code>$1</code>")
-      // Bold & italic
       .replace(/\*\*\*(.+?)\*\*\*/g, "<strong><em>$1</em></strong>")
       .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
       .replace(/\*(.+?)\*/g, "<em>$1</em>")
-      // Highlight StoryEngine PK tags (e.g., CHAR_01, SC_01, TM_01)
+      .replace(/~~(.+?)~~/g, "<del>$1</del>")
+      .replace(/==(.+?)==/g, "<mark>$1</mark>")
       .replace(
         /\b((?:NOV|CHAR|CH|ACT|CHP|SC|SUB|BT|BEAT|LYR|TM|RL|RUL|CRB|CLU|REV)_[A-Z0-9_]+)\b/g,
         '<span class="pk-tag">$1</span>'
@@ -137,7 +149,7 @@ export class MarkdownManager {
 
   toHTML() {
     if (!this.text.trim()) {
-      return '<p class="muted">Start typing Markdown on the left or click <strong>Open .md</strong> to load a story file.</p>';
+      return '<p class="muted">Start typing Markdown or novelWriter syntax on the left, or click <strong>Open .md</strong> to load a file.</p>';
     }
 
     const lines = this.text.split("\n");
@@ -158,26 +170,75 @@ export class MarkdownManager {
 
     lines.forEach((rawLine, idx) => {
       const line = rawLine.trimEnd();
+      const trimmed = line.trim();
       const escaped = this.escapeHTML(line);
 
-      if (!line.trim()) {
+      if (!trimmed) {
         closeLists();
         return;
       }
 
+      // novelWriter metadata lines (@tag:, @char:, @pov:, @location:, @time:, etc.)
+      const metaMatch = trimmed.match(/^@([a-zA-Z0-9_-]+):\s*(.*)$/);
+      if (metaMatch) {
+        closeLists();
+        if (!this.showMeta) return;
+        const key = this.escapeHTML(metaMatch[1]);
+        const val = this.formatInline(this.escapeHTML(metaMatch[2]));
+        out.push(
+          `<div class="nwd-meta-line"><span class="nwd-meta-key">@${key}:</span> <span>${val}</span></div>`
+        );
+        return;
+      }
+
+      // novelWriter comment, synopsis, story, and ignored (%~) lines
+      if (trimmed.startsWith("%")) {
+        closeLists();
+        if (!this.showMeta) return;
+
+        if (trimmed.startsWith("%~")) {
+          const body = this.formatInline(this.escapeHTML(trimmed.slice(2).trim()));
+          out.push(
+            `<div class="nwd-comment nwd-ignored"><span class="nwd-comment-label">Ignored (%~)</span> ${body}</div>`
+          );
+          return;
+        }
+
+        const specialMatch = trimmed.match(/^%(synopsis|short|story(?:\.[a-zA-Z0-9_-]+)?):\s*(.*)$/i);
+        if (specialMatch) {
+          const label = this.escapeHTML(specialMatch[1].toUpperCase());
+          const body = this.formatInline(this.escapeHTML(specialMatch[2]));
+          out.push(
+            `<div class="nwd-synopsis"><span class="nwd-comment-label">${label}</span> ${body}</div>`
+          );
+          return;
+        }
+
+        const commentBody = this.formatInline(this.escapeHTML(trimmed.slice(1).trim()));
+        out.push(`<div class="nwd-comment"><span class="nwd-comment-label">%</span> ${commentBody}</div>`);
+        return;
+      }
+
       // Horizontal rule
-      if (/^---+$/.test(line.trim())) {
+      if (/^---+$/.test(trimmed)) {
         closeLists();
         out.push("<hr />");
         return;
       }
 
-      // Headings (# through ####)
-      const hMatch = line.match(/^(#{1,4})\s+(.+)$/);
+      // novelWriter standalone ### scene break
+      if (/^###\s*$/.test(trimmed)) {
+        closeLists();
+        out.push('<div class="scene-break">* * *</div>');
+        return;
+      }
+
+      // Headings (# through ####, including novelWriter #! / ##! / ###! / ####!)
+      const hMatch = trimmed.match(/^(#{1,4})(!?)\s+(.+)$/);
       if (hMatch) {
         closeLists();
         const level = hMatch[1].length;
-        const inner = this.formatInline(this.escapeHTML(hMatch[2].trim()));
+        const inner = this.formatInline(this.escapeHTML(hMatch[3].trim()));
         out.push(`<h${level} id="md-heading-${idx}">${inner}</h${level}>`);
         return;
       }
