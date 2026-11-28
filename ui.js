@@ -582,4 +582,9 @@ document.getElementById("btn-md-save-as")?.addEventListener("click", async () =>
   }
 });
 
+els.mdToggleMeta?.addEventListener("change", () => {
+  mdDoc.showMeta = els.mdToggleMeta.checked;
+  renderManuscript();
+});
+
 renderAll();
