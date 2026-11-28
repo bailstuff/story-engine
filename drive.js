@@ -87,6 +87,7 @@ export class GoogleDriveSync {
   async saveState(storyStateObj) {
     await this.ensureToken();
     const id = this.fileId || (await this.findExistingFile());
+    alert("Save 1")
     if (id) {
       const jsonBody = JSON.stringify(storyStateObj, null, 2);
       const res = await fetch(`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media`, {
@@ -108,7 +109,7 @@ export class GoogleDriveSync {
     await this.ensureToken();
     const cleanName = requestedName.endsWith(".json") ? requestedName : `${requestedName}.json`;
     const jsonBody = JSON.stringify(storyStateObj, null, 2);
-
+    alert("Save 2")
     const metadata = { name: cleanName, mimeType: "application/json" };
     const form = new FormData();
     form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
