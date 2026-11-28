@@ -21,6 +21,7 @@
         <button type="button" class="tab-btn" data-view="timeline">Timeline</button>
         <button type="button" class="tab-btn" data-view="layers">Clue &amp; Layer Ledger</button>
         <button type="button" class="tab-btn" data-view="rules">Rules &amp; Audit</button>
+        <button type="button" class="tab-btn" data-view="manuscript">Manuscript (.md)</button>
       </nav>
     </div>
 
@@ -29,7 +30,7 @@
       <button type="button" id="btn-open" title="Open Local JSON File">Open</button>
       <button type="button" id="btn-save" class="primary" title="Save Local JSON File">Save</button>
       <button type="button" id="btn-save-as" title="Save As Local JSON File">Save As</button>
-      <button type="button" id="btn-export-md" title="Download Markdown Story Bible">Export .md</button>
+      <button type="button" id="btn-export-md" title="Export Read-Only Story Bible Markdown">Export .md</button>
     </div>
   </header>
 
@@ -104,6 +105,52 @@
       <h2>Rules &amp; Relational Integrity Audit</h2>
     </div>
     <div id="rules-report"></div>
+  </section>
+
+  <!-- View 5: Story Manuscript Markdown Viewer & Editor -->
+  <section id="view-manuscript" class="report-view">
+    <div class="md-toolbar">
+      <div class="md-toolbar-group">
+        <button type="button" id="btn-md-new">New .md</button>
+        <button type="button" id="btn-md-open">Open .md</button>
+        <button type="button" id="btn-md-save" class="primary">Save .md</button>
+        <button type="button" id="btn-md-save-as">Save .md As</button>
+      </div>
+
+      <div class="md-toolbar-group">
+        <select id="md-insert-tag" aria-label="Insert Story Tag">
+          <option value="">Insert Story Tag...</option>
+        </select>
+        <button type="button" class="md-mode-btn active" data-md-mode="split">Split</button>
+        <button type="button" class="md-mode-btn" data-md-mode="edit">Write</button>
+        <button type="button" class="md-mode-btn" data-md-mode="preview">Preview</button>
+      </div>
+
+      <div class="md-toolbar-group">
+        <span id="md-file-status" class="status-clean">manuscript.md</span>
+        <span id="md-word-count" class="muted">0 words</span>
+      </div>
+    </div>
+
+    <div id="md-workspace" class="md-workspace mode-split">
+      <aside class="md-outline-pane">
+        <div class="pane-header"><span>SECTIONS</span></div>
+        <div id="md-outline-list" class="pane-body">
+          <p class="muted">Add <code>#</code> headings in your Markdown to navigate sections.</p>
+        </div>
+      </aside>
+
+      <div class="md-editor-pane">
+        <textarea
+          id="md-editor"
+          class="md-editor-textarea"
+          spellcheck="true"
+          placeholder="# Act I&#10;## Chapter 1&#10;&#10;Write or open your story Markdown here..."
+        ></textarea>
+      </div>
+
+      <div id="md-preview" class="md-preview-pane"></div>
+    </div>
   </section>
 
   <script type="module" src="./ui.js"></script>
