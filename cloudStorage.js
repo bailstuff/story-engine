@@ -33,6 +33,13 @@ export async function openFromCloud() {
   return result.data;
 }
 
+export async function saveAsToCloud(storyStateObj, newFileName) {
+  const cleanName = newFileName.endsWith('.json') ? newFileName : `${newFileName}.json`;
+  activeSession.fileId = null; // Force creation/lookup under the new filename
+  activeSession.fileName = cleanName;
+  return saveToCloud(storyStateObj);
+}
+
 export async function saveToCloud(storyStateObj) {
   const adapter = PROVIDERS[activeSession.provider];
   const jsonText = JSON.stringify(storyStateObj, null, 2);
