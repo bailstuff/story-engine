@@ -1,3 +1,4 @@
+import * as cloudStorage from './cloudStorage.js';
 import { StoryDB, SCHEMA_RULES, createEmptyState } from "./db.js";
 
 const db = new StoryDB();
