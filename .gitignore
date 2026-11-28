@@ -1,1 +1,6 @@
-
+# Keep active story data in Google Drive, not in the code repo
+story_state.json
+*.nwd
+exports/
+.DS_Store
+Thumbs.db
