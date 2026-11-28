@@ -1,4 +1,4 @@
-import * as cloudStorage from './cloudStorage.js';
+import * as cloudStorage from "./cloudStorage.js";
 import { StoryDB, SCHEMA_RULES, createEmptyState } from "./db.js";
 
 const db = new StoryDB();
@@ -16,13 +16,21 @@ const els = {
   timelineReport: document.getElementById("timeline-report"),
   layersReport: document.getElementById("layers-report"),
   layerFilter: document.getElementById("layer-filter"),
-  rulesReport: document.getElementById("rules-report")
+  rulesReport: document.getElementById("rules-report"),
+  storageTarget: document.getElementById("storage-target"),
+  cloudProvider: document.getElementById("cloud-provider")
 };
 
 function markDirty(dirty = true) {
   isDirty = dirty;
   els.dirty.textContent = dirty ? "Unsaved Changes" : "Saved";
   els.dirty.className = dirty ? "status-dirty" : "status-clean";
+}
+
+function setStorageTarget(label) {
+  if (els.storageTarget) {
+    els.storageTarget.textContent = label;
+  }
 }
 
 function escapeHTML(str) {
@@ -161,13 +169,13 @@ function renderEditor() {
       const beats = Object.entries(db.state.beats);
       formHTML += `<div class="field-group"><label>Linked Beat (Optional FK)</label><select name="beat_tag">
         <option value="">-- Span Entire Scene / Sub --</option>
-        ${beats.map(([bPK, b]) => `<option value="${bPK}" ${val === bPK ? "selected" : ""}>${bPK} — ${escapeHTML(b.title || "Beat")}</option>`).join("")}
+        ${beats.map(([bPK, b]) => `<option value="${bPK}" ${val === bPK ? "selected" : ""}>${bPK} —${escapeHTML(b.title || "Beat")}</option>`).join("")}
       </select></div>`;
     } else if (Array.isArray(val)) {
       const chars = Object.entries(db.state.characters);
       formHTML += `<div class="field-group"><label>${key} (Hold Ctrl/Cmd to multi-select)</label>
         <select name="${key}" multiple size="4">
-          ${chars.map(([cPK, c]) => `<option value="${cPK}" ${val.includes(cPK) ? "selected" : ""}>${cPK} — ${escapeHTML(c.primary_alias_operational_name || c.legal_name)}</option>`).join("")}
+          ${chars.map(([cPK, c]) => `<option value="${cPK}" ${val.includes(cPK) ? "selected" : ""}>${cPK} —${escapeHTML(c.primary_alias_operational_name || c.legal_name)}</option>`).join("")}
         </select></div>`;
     } else if (typeof val === "number") {
       formHTML += `<div class="field-group"><label>${key}</label><input type="number" name="${key}" value="${val}" /></div>`;
@@ -286,7 +294,7 @@ function renderReports() {
     ? `<table><thead><tr><th>Layer PK</th><th>Type</th><th>Target</th><th>Beat</th><th>Title</th><th>Aware Characters</th></tr></thead><tbody>
         ${layerRows.map(([pk, l]) => `<tr>
           <td class="pk-tag">${pk}</td><td><strong>${l.type}</strong></td><td class="pk-tag">${l.target}</td>
-          <td class="pk-tag">${l.beat_tag || "—"}</td><td>${escapeHTML(l.title)}</td>
+          <td class="pk-tag">${l.beat_tag \vert{}\vert{} "—"}</td><td>${escapeHTML(l.title)}</td>
           <td>${(l.character_tags_aware || []).join(", ") || "Reader / Unassigned"}</td>
         </tr>`).join("")}
       </tbody></table>`
@@ -322,126 +330,4 @@ function renderAll() {
 // Event Bindings
 els.quickAdd.addEventListener("change", () => {
   const table = els.quickAdd.value;
-  els.quickAdd.value = "";
-  if (!table) return;
-  try {
-    const pk = db.insert(table);
-    selected = { table, pk };
-    markDirty();
-    renderAll();
-  } catch (err) {
-    alert(err.message);
-  }
-});
-
-document.querySelectorAll(".tab-btn").forEach(btn => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-    btn.classList.add("active");
-    const targetView = btn.dataset.view;
-    document.querySelectorAll(".workspace, .report-view").forEach(v => v.classList.remove("active"));
-    document.getElementById(`view-${targetView}`).classList.add("active");
-    renderReports();
-  });
-});
-
-els.layerFilter.addEventListener("change", renderReports);
-
-document.getElementById("btn-new").addEventListener("click", () => {
-  if (isDirty && !confirm("Discard unsaved changes and start a new story state?")) return;
-  db.state = createEmptyState();
-  db.fileHandle = null;
-  selected = { table: "novel", pk: "NOV_01" };
-  markDirty(false);
-  renderAll();
-});
-
-document.getElementById("btn-open").addEventListener("click", async () => {
-  try {
-    await db.openFromDisk();
-    selected = { table: "novel", pk: "NOV_01" };
-    markDirty(false);
-    renderAll();
-  } catch (err) {
-    if (err.name !== "AbortError") alert(`Open failed: ${err.message}`);
-  }
-});
-
-document.getElementById("btn-save").addEventListener("click", async () => {
-  try {
-    await db.saveToDisk();
-    markDirty(false);
-  } catch (err) {
-    if (err.name !== "AbortError") alert(`Save failed: ${err.message}`);
-  }
-});
-
-document.getElementById("btn-export-md").addEventListener("click", () => {
-  const md = db.exportMarkdown();
-  const blob = new Blob([md], { type: "text/markdown" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = "Story_Bible_Export.md";
-  a.click();
-});
-document.getElementById("btn-drive-open").addEventListener("click", async () => {
-  try {
-    const { data, fileName } = await drive.loadState();
-    db.state = db.normalizeState(data);
-    db.fileHandle = null;
-    selected = { table: "novel", pk: "NOV_01" };
-    setStorageTarget(`Drive: ${fileName}`);
-    markDirty(false);
-    renderAll();
-  } catch (err) {
-    alert(`Drive Open: ${err.message}`);
-  }
-});
-
-document.getElementById("btn-drive-save").addEventListener("click", async () => {
-  try {
-    const savedName = await drive.saveState(db.state);
-    setStorageTarget(`Drive: ${savedName}`);
-    markDirty(false);
-  } catch (err) {
-    alert(`Drive Save: ${err.message}`);
-  }
-});
-
-document.getElementById("btn-drive-save-as").addEventListener("click", async () => {
-  const suggested = drive.fileName.replace(/\.json$/i, "_copy.json");
-  const nextName = prompt("Save new file on Google Drive as:", suggested);
-  if (!nextName) return;
-  try {
-    const savedName = await drive.saveStateAs(db.state, nextName.trim());
-    setStorageTarget(`Drive: ${savedName}`);
-    markDirty(false);
-  } catch (err) {
-    alert(`Drive Save As: ${err.message}`);
-  }
-});
-
-document.getElementById("btn-save").addEventListener("click", async () => {
-  try {
-    const savedName = await db.saveToDisk(false);
-    if (savedName) {
-      setStorageTarget(`Local: ${savedName}`);
-      markDirty(false);
-    }
-  } catch (err) {
-    if (err.name !== "AbortError") alert(`Local Save: ${err.message}`);
-  }
-});
-
-document.getElementById("btn-save-as").addEventListener("click", async () => {
-  try {
-    const savedName = await db.saveToDisk(true, "story_state_copy.json");
-    if (savedName) {
-      setStorageTarget(`Local: ${savedName}`);
-      markDirty(false);
-    }
-  } catch (err) {
-    if (err.name !== "AbortError") alert(`Local Save As: ${err.message}`);
-  }
-});
-renderAll();
+  els
