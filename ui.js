@@ -1,4 +1,3 @@
-import * as cloudStorage from "./cloudStorage.js";
 import { StoryDB, SCHEMA_RULES, createEmptyState } from "./db.js";
 
 const db = new StoryDB();
@@ -17,8 +16,7 @@ const els = {
   layersReport: document.getElementById("layers-report"),
   layerFilter: document.getElementById("layer-filter"),
   rulesReport: document.getElementById("rules-report"),
-  storageTarget: document.getElementById("storage-target"),
-  cloudProvider: document.getElementById("cloud-provider")
+  storageTarget: document.getElementById("storage-target")
 };
 
 function markDirty(dirty = true) {
@@ -369,58 +367,12 @@ document.getElementById("btn-new")?.addEventListener("click", () => {
   renderAll();
 });
 
-if (els.cloudProvider) {
-  els.cloudProvider.value = localStorage.getItem("story_cloud_provider") || "google";
-  els.cloudProvider.addEventListener("change", (e) => {
-    cloudStorage.setProvider(e.target.value);
-  });
-}
-
-document.getElementById("btn-drive-open")?.addEventListener("click", async () => {
-  try {
-    const res = await cloudStorage.openFromCloud();
-    const rawData = res && res.data ? res.data : res;
-    db.state = db.normalizeState(rawData);
-    db.fileHandle = null;
-    const firstNovelPK = Object.keys(db.state.novel || {})[0] || "NOV_01";
-    selected = { table: "novel", pk: firstNovelPK };
-    setStorageTarget(`${cloudStorage.getProviderName()}: story_state.json`);
-    markDirty(false);
-    renderAll();
-  } catch (err) {
-    alert(`${cloudStorage.getProviderName()} Open: ${err.message}`);
-  }
-});
-
-document.getElementById("btn-drive-save")?.addEventListener("click", async () => {
-  try {
-    const saved = await cloudStorage.saveToCloud(db.state);
-    setStorageTarget(`${cloudStorage.getProviderName()}: ${saved.fileName}`);
-    markDirty(false);
-    alert(`Saved '${saved.fileName}' to ${cloudStorage.getProviderName()}`);
-  } catch (err) {
-    alert(`${cloudStorage.getProviderName()} Save: ${err.message}`);
-  }
-});
-
-document.getElementById("btn-drive-save-as")?.addEventListener("click", async () => {
-  const nextName = prompt("Save new file on cloud storage as:", "story_state_copy.json");
-  if (!nextName) return;
-  try {
-    const saved = await cloudStorage.saveAsToCloud(db.state, nextName.trim());
-    setStorageTarget(`${cloudStorage.getProviderName()}: ${saved.fileName}`);
-    markDirty(false);
-    alert(`Saved '${saved.fileName}' to ${cloudStorage.getProviderName()}`);
-  } catch (err) {
-    alert(`${cloudStorage.getProviderName()} Save As: ${err.message}`);
-  }
-});
-
 document.getElementById("btn-open")?.addEventListener("click", async () => {
   try {
     await db.openFromDisk();
-    selected = { table: "novel", pk: "NOV_01" };
-    setStorageTarget("Local Disk");
+    const firstNovelPK = Object.keys(db.state.novel || {})[0] || "NOV_01";
+    selected = { table: "novel", pk: firstNovelPK };
+    setStorageTarget(db.fileHandle?.name || "Loaded JSON");
     markDirty(false);
     renderAll();
   } catch (err) {
@@ -432,11 +384,11 @@ document.getElementById("btn-save")?.addEventListener("click", async () => {
   try {
     const savedName = await db.saveToDisk(false);
     if (savedName) {
-      setStorageTarget(`Local: ${savedName}`);
+      setStorageTarget(savedName);
       markDirty(false);
     }
   } catch (err) {
-    if (err.name !== "AbortError") alert(`Local Save: ${err.message}`);
+    if (err.name !== "AbortError") alert(`Save failed: ${err.message}`);
   }
 });
 
@@ -444,11 +396,11 @@ document.getElementById("btn-save-as")?.addEventListener("click", async () => {
   try {
     const savedName = await db.saveToDisk(true, "story_state_copy.json");
     if (savedName) {
-      setStorageTarget(`Local: ${savedName}`);
+      setStorageTarget(savedName);
       markDirty(false);
     }
   } catch (err) {
-    if (err.name !== "AbortError") alert(`Local Save As: ${err.message}`);
+    if (err.name !== "AbortError") alert(`Save As failed: ${err.message}`);
   }
 });
 
