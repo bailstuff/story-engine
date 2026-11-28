@@ -23,6 +23,7 @@ const els = {
 
 function markDirty(dirty = true) {
   isDirty = dirty;
+  if (!els.dirty) return;
   els.dirty.textContent = dirty ? "Unsaved Changes" : "Saved";
   els.dirty.className = dirty ? "status-dirty" : "status-clean";
 }
@@ -42,6 +43,7 @@ function escapeHTML(str) {
 }
 
 function renderTree() {
+  if (!els.tree) return;
   const s = db.state;
   const leafHTML = (table, pk, label, warn = false) => {
     const active = selected.table === table && selected.pk === pk ? "selected" : "";
@@ -52,12 +54,10 @@ function renderTree() {
   };
 
   let html = "";
-  // Novel Root
   for (const [pk, nov] of Object.entries(s.novel)) {
     html += leafHTML("novel", pk, nov.title);
   }
 
-  // Manuscript Hierarchy
   html += `<details open><summary><strong>Manuscript Hierarchy</strong></summary>`;
   for (const [actPK, act] of Object.entries(s.acts)) {
     html += `<details open><summary><span class="pk-tag">${actPK}</span>${escapeHTML(act.title || "Act")}</summary>`;
@@ -100,7 +100,6 @@ function renderTree() {
   }
   html += `</details>`;
 
-  // Independent & Polymorphic Tables
   const sideGroups = [
     ["characters", "Characters", r => r.primary_alias_operational_name || r.legal_name],
     ["timeline", "Timeline Anchors", r => `${r.timeline_position} -> ${r.target}`],
@@ -128,6 +127,7 @@ function renderTree() {
 }
 
 function renderEditor() {
+  if (!els.form || !els.editorHeading || !els.editorActions) return;
   const { table, pk } = selected;
   const row = db.state[table]?.[pk];
   if (!row) {
@@ -169,13 +169,13 @@ function renderEditor() {
       const beats = Object.entries(db.state.beats);
       formHTML += `<div class="field-group"><label>Linked Beat (Optional FK)</label><select name="beat_tag">
         <option value="">-- Span Entire Scene / Sub --</option>
-        ${beats.map(([bPK, b]) => `<option value="${bPK}" ${val === bPK ? "selected" : ""}>${bPK} —${escapeHTML(b.title || "Beat")}</option>`).join("")}
+        ${beats.map(([bPK, b]) => `<option value="${bPK}" ${val === bPK ? "selected" : ""}>${bPK} — ${escapeHTML(b.title || "Beat")}</option>`).join("")}
       </select></div>`;
     } else if (Array.isArray(val)) {
       const chars = Object.entries(db.state.characters);
       formHTML += `<div class="field-group"><label>${key} (Hold Ctrl/Cmd to multi-select)</label>
         <select name="${key}" multiple size="4">
-          ${chars.map(([cPK, c]) => `<option value="${cPK}" ${val.includes(cPK) ? "selected" : ""}>${cPK} —${escapeHTML(c.primary_alias_operational_name || c.legal_name)}</option>`).join("")}
+          ${chars.map(([cPK, c]) => `<option value="${cPK}" ${val.includes(cPK) ? "selected" : ""}>${cPK} — ${escapeHTML(c.primary_alias_operational_name || c.legal_name)}</option>`).join("")}
         </select></div>`;
     } else if (typeof val === "number") {
       formHTML += `<div class="field-group"><label>${key}</label><input type="number" name="${key}" value="${val}" /></div>`;
@@ -239,6 +239,7 @@ function syncFormToDB(form, table, pk) {
 }
 
 function renderInspector() {
+  if (!els.inspector) return;
   const { table, pk } = selected;
   const row = db.state[table]?.[pk];
   if (!row) {
@@ -273,51 +274,54 @@ function renderInspector() {
 }
 
 function renderReports() {
-  // 1. Timeline Report
-  const timelineRows = Object.entries(db.state.timeline)
-    .sort((a, b) => (a[1].sort_index || 0) - (b[1].sort_index || 0));
-  els.timelineReport.innerHTML = timelineRows.length
-    ? `<table><thead><tr><th>Sort</th><th>TM PK</th><th>Story Time</th><th>Target FK</th><th>Title / Notes</th></tr></thead><tbody>
-        ${timelineRows.map(([pk, t]) => `<tr>
-          <td>${t.sort_index}</td><td class="pk-tag">${pk}</td><td>${escapeHTML(t.timeline_position)}</td>
-          <td class="pk-tag">${t.target}</td><td><strong>${escapeHTML(t.title)}</strong><br><span class="muted">${escapeHTML(t.notes)}</span></td>
-        </tr>`).join("")}
-      </tbody></table>`
-    : `<p class="muted">No timeline anchors created yet.</p>`;
+  if (els.timelineReport) {
+    const timelineRows = Object.entries(db.state.timeline)
+      .sort((a, b) => (a[1].sort_index || 0) - (b[1].sort_index || 0));
+    els.timelineReport.innerHTML = timelineRows.length
+      ? `<table><thead><tr><th>Sort</th><th>TM PK</th><th>Story Time</th><th>Target FK</th><th>Title / Notes</th></tr></thead><tbody>
+          ${timelineRows.map(([pk, t]) => `<tr>
+            <td>${t.sort_index}</td><td class="pk-tag">${pk}</td><td>${escapeHTML(t.timeline_position)}</td>
+            <td class="pk-tag">${t.target}</td><td><strong>${escapeHTML(t.title)}</strong><br><span class="muted">${escapeHTML(t.notes)}</span></td>
+          </tr>`).join("")}
+        </tbody></table>`
+      : `<p class="muted">No timeline anchors created yet.</p>`;
+  }
 
-  // 2. Clue & Layer Ledger
-  const filter = els.layerFilter.value;
-  const layerRows = Object.entries(db.state.layers)
-    .filter(([, l]) => filter === "ALL" || l.type === filter)
-    .sort((a, b) => (a[1].order || 0) - (b[1].order || 0));
-  els.layersReport.innerHTML = layerRows.length
-    ? `<table><thead><tr><th>Layer PK</th><th>Type</th><th>Target</th><th>Beat</th><th>Title</th><th>Aware Characters</th></tr></thead><tbody>
-        ${layerRows.map(([pk, l]) => `<tr>
-          <td class="pk-tag">${pk}</td><td><strong>${l.type}</strong></td><td class="pk-tag">${l.target}</td>
-          <td class="pk-tag">${l.beat_tag \vert{}\vert{} "—"}</td><td>${escapeHTML(l.title)}</td>
-          <td>${(l.character_tags_aware || []).join(", ") || "Reader / Unassigned"}</td>
-        </tr>`).join("")}
-      </tbody></table>`
-    : `<p class="muted">No layer items match the selected filter.</p>`;
+  if (els.layersReport && els.layerFilter) {
+    const filter = els.layerFilter.value;
+    const layerRows = Object.entries(db.state.layers)
+      .filter(([, l]) => filter === "ALL" || l.type === filter)
+      .sort((a, b) => (a[1].order || 0) - (b[1].order || 0));
+    els.layersReport.innerHTML = layerRows.length
+      ? `<table><thead><tr><th>Layer PK</th><th>Type</th><th>Target</th><th>Beat</th><th>Title</th><th>Aware Characters</th></tr></thead><tbody>
+          ${layerRows.map(([pk, l]) => `<tr>
+            <td class="pk-tag">${pk}</td><td><strong>${l.type}</strong></td><td class="pk-tag">${l.target}</td>
+            <td class="pk-tag">${l.beat_tag || "—"}</td><td>${escapeHTML(l.title)}</td>
+            <td>${(l.character_tags_aware || []).join(", ") || "Reader / Unassigned"}</td>
+          </tr>`).join("")}
+        </tbody></table>`
+      : `<p class="muted">No layer items match the selected filter.</p>`;
+  }
 
-  // 3. Rules & Integrity Audit
-  const issues = db.auditIntegrity();
-  const rules = Object.entries(db.state.rules);
-  let auditHTML = `<div class="card"><h4>Referential Integrity Check</h4>`;
-  auditHTML += issues.length === 0
-    ? `<p style="color:var(--ok)">All Primary Keys and Foreign Keys are valid (0 broken links).</p>`
-    : issues.map(i => `<p style="color:var(--danger)">[${i.table}] ${i.pk}: ${escapeHTML(i.issue)}</p>`).join("");
-  auditHTML += `</div>`;
+  if (els.rulesReport) {
+    const issues = db.auditIntegrity();
+    const rules = Object.entries(db.state.rules);
+    let auditHTML = `<div class="card"><h4>Referential Integrity Check</h4>`;
+    auditHTML += issues.length === 0
+      ? `<p style="color:var(--ok)">All Primary Keys and Foreign Keys are valid (0 broken links).</p>`
+      : issues.map(i => `<p style="color:var(--danger)">[${i.table}] ${i.pk}: ${escapeHTML(i.issue)}</p>`).join("");
+    auditHTML += `</div>`;
 
-  auditHTML += rules.length
-    ? `<table><thead><tr><th>Rule PK</th><th>Category</th><th>Scope (Target)</th><th>Title</th><th>Specification</th></tr></thead><tbody>
-        ${rules.map(([pk, r]) => `<tr>
-          <td class="pk-tag">${pk}</td><td>${r.category}</td><td class="pk-tag">${r.target}</td>
-          <td><strong>${escapeHTML(r.title)}</strong></td><td>${escapeHTML(r.description_detail || r.notes)}</td>
-        </tr>`).join("")}
-      </tbody></table>`
-    : `<p class="muted">No story rules defined yet.</p>`;
-  els.rulesReport.innerHTML = auditHTML;
+    auditHTML += rules.length
+      ? `<table><thead><tr><th>Rule PK</th><th>Category</th><th>Scope (Target)</th><th>Title</th><th>Specification</th></tr></thead><tbody>
+          ${rules.map(([pk, r]) => `<tr>
+            <td class="pk-tag">${pk}</td><td>${r.category}</td><td class="pk-tag">${r.target}</td>
+            <td><strong>${escapeHTML(r.title)}</strong></td><td>${escapeHTML(r.description_detail || r.notes)}</td>
+          </tr>`).join("")}
+        </tbody></table>`
+      : `<p class="muted">No story rules defined yet.</p>`;
+    els.rulesReport.innerHTML = auditHTML;
+  }
 }
 
 function renderAll() {
@@ -328,6 +332,133 @@ function renderAll() {
 }
 
 // Event Bindings
-els.quickAdd.addEventListener("change", () => {
+els.quickAdd?.addEventListener("change", () => {
   const table = els.quickAdd.value;
-  els
+  els.quickAdd.value = "";
+  if (!table) return;
+  try {
+    const pk = db.insert(table);
+    selected = { table, pk };
+    markDirty();
+    renderAll();
+  } catch (err) {
+    alert(err.message);
+  }
+});
+
+document.querySelectorAll(".tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    const targetView = btn.dataset.view;
+    document.querySelectorAll(".workspace, .report-view").forEach(v => v.classList.remove("active"));
+    document.getElementById(`view-${targetView}`)?.classList.add("active");
+    renderReports();
+  });
+});
+
+els.layerFilter?.addEventListener("change", renderReports);
+
+document.getElementById("btn-new")?.addEventListener("click", () => {
+  if (isDirty && !confirm("Discard unsaved changes and start a new story state?")) return;
+  db.state = createEmptyState();
+  db.fileHandle = null;
+  selected = { table: "novel", pk: "NOV_01" };
+  setStorageTarget("");
+  markDirty(false);
+  renderAll();
+});
+
+if (els.cloudProvider) {
+  els.cloudProvider.value = localStorage.getItem("story_cloud_provider") || "google";
+  els.cloudProvider.addEventListener("change", (e) => {
+    cloudStorage.setProvider(e.target.value);
+  });
+}
+
+document.getElementById("btn-drive-open")?.addEventListener("click", async () => {
+  try {
+    const res = await cloudStorage.openFromCloud();
+    const rawData = res && res.data ? res.data : res;
+    db.state = db.normalizeState(rawData);
+    db.fileHandle = null;
+    const firstNovelPK = Object.keys(db.state.novel || {})[0] || "NOV_01";
+    selected = { table: "novel", pk: firstNovelPK };
+    setStorageTarget(`${cloudStorage.getProviderName()}: story_state.json`);
+    markDirty(false);
+    renderAll();
+  } catch (err) {
+    alert(`${cloudStorage.getProviderName()} Open: ${err.message}`);
+  }
+});
+
+document.getElementById("btn-drive-save")?.addEventListener("click", async () => {
+  try {
+    const saved = await cloudStorage.saveToCloud(db.state);
+    setStorageTarget(`${cloudStorage.getProviderName()}: ${saved.fileName}`);
+    markDirty(false);
+    alert(`Saved '${saved.fileName}' to ${cloudStorage.getProviderName()}`);
+  } catch (err) {
+    alert(`${cloudStorage.getProviderName()} Save: ${err.message}`);
+  }
+});
+
+document.getElementById("btn-drive-save-as")?.addEventListener("click", async () => {
+  const nextName = prompt("Save new file on cloud storage as:", "story_state_copy.json");
+  if (!nextName) return;
+  try {
+    const saved = await cloudStorage.saveAsToCloud(db.state, nextName.trim());
+    setStorageTarget(`${cloudStorage.getProviderName()}: ${saved.fileName}`);
+    markDirty(false);
+    alert(`Saved '${saved.fileName}' to ${cloudStorage.getProviderName()}`);
+  } catch (err) {
+    alert(`${cloudStorage.getProviderName()} Save As: ${err.message}`);
+  }
+});
+
+document.getElementById("btn-open")?.addEventListener("click", async () => {
+  try {
+    await db.openFromDisk();
+    selected = { table: "novel", pk: "NOV_01" };
+    setStorageTarget("Local Disk");
+    markDirty(false);
+    renderAll();
+  } catch (err) {
+    if (err.name !== "AbortError") alert(`Open failed: ${err.message}`);
+  }
+});
+
+document.getElementById("btn-save")?.addEventListener("click", async () => {
+  try {
+    const savedName = await db.saveToDisk(false);
+    if (savedName) {
+      setStorageTarget(`Local: ${savedName}`);
+      markDirty(false);
+    }
+  } catch (err) {
+    if (err.name !== "AbortError") alert(`Local Save: ${err.message}`);
+  }
+});
+
+document.getElementById("btn-save-as")?.addEventListener("click", async () => {
+  try {
+    const savedName = await db.saveToDisk(true, "story_state_copy.json");
+    if (savedName) {
+      setStorageTarget(`Local: ${savedName}`);
+      markDirty(false);
+    }
+  } catch (err) {
+    if (err.name !== "AbortError") alert(`Local Save As: ${err.message}`);
+  }
+});
+
+document.getElementById("btn-export-md")?.addEventListener("click", () => {
+  const md = db.exportMarkdown();
+  const blob = new Blob([md], { type: "text/markdown" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "Story_Bible_Export.md";
+  a.click();
+});
+
+renderAll();
