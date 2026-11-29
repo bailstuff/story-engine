@@ -45,11 +45,11 @@
           <option value="chapters">+ Chapter (CHP_)</option>
           <option value="scenes">+ Scene (SC_)</option>
           <option value="scene_subs">+ Scene Sub (SUB_)</option>
-          <option value="beats">+ Beat (BEAT_)</option>
+          <option value="beats">+ Beat (BT_)</option>
           <option value="layers">+ Layer: Crumb / Clue / Reveal (LYR_)</option>
-          <option value="characters">+ Character (CH_)</option>
+          <option value="characters">+ Character (CHAR_)</option>
           <option value="timeline">+ Timeline Anchor (TM_)</option>
-          <option value="rules">+ Rule / Constraint (RUL_)</option>
+          <option value="rules">+ Rule / Constraint (RL_)</option>
         </select>
       </div>
       <div id="tree-container" class="pane-body"></div>
@@ -118,9 +118,56 @@
       </div>
 
       <div class="md-toolbar-group">
+        <select id="md-insert-syntax" aria-label="Insert Markdown or novelWriter Syntax">
+          <option value="">Insert Syntax / Symbol...</option>
+          <optgroup label="Markdown Formatting">
+            <option value="bold">Bold — **text**</option>
+            <option value="italic">Italic — *text*</option>
+            <option value="bolditalic">Bold Italic — ***text***</option>
+            <option value="highlight">Highlight — ==text==</option>
+            <option value="strike">Strikethrough — ~~text~~</option>
+            <option value="code">Inline Code — `code`</option>
+            <option value="quote">Blockquote — &gt; text</option>
+            <option value="bullet">Bullet Item — - item</option>
+            <option value="hr">Horizontal Rule — ---</option>
+          </optgroup>
+          <optgroup label="Headings &amp; Scene Breaks">
+            <option value="h1">Act / Part — # Title</option>
+            <option value="h2">Chapter — ## Title</option>
+            <option value="h3">Scene — ### Title</option>
+            <option value="h4">Section — #### Title</option>
+            <option value="nwd_h1">Unnumbered Title — #! Title</option>
+            <option value="nwd_h2">Unnumbered Chapter — ##! Title</option>
+            <option value="nwd_h3">Unnumbered Scene — ###! Title</option>
+            <option value="scenebreak">Scene Break — ###</option>
+          </optgroup>
+          <optgroup label="novelWriter Metadata &amp; Notes">
+            <option value="tag">Tag Key — @tag:</option>
+            <option value="pov">POV Character — @pov:</option>
+            <option value="char">Characters Present — @char:</option>
+            <option value="location">Location — @location:</option>
+            <option value="time">Timeline Anchor — @time:</option>
+            <option value="plot">Plot / Layer — @plot:</option>
+            <option value="synopsis">Synopsis — %synopsis:</option>
+            <option value="short">Short Beat — %short:</option>
+            <option value="comment">Editor Comment — %</option>
+            <option value="ignored">Ignored Text — %~</option>
+          </optgroup>
+          <optgroup label="Templates">
+            <option value="scene_tpl">Full Scene Header Block</option>
+          </optgroup>
+        </select>
+
         <select id="md-insert-tag" aria-label="Insert Story Tag">
           <option value="">Insert Story Tag...</option>
         </select>
+
+        <button type="button" id="btn-md-ref" title="Toggle Quick Syntax Reference">? Ref</button>
+
+        <label class="md-toggle-label" title="Show or hide % comments and @ metadata lines in preview">
+          <input type="checkbox" id="md-toggle-meta" checked /> Show % / @ Notes
+        </label>
+
         <button type="button" class="md-mode-btn active" data-md-mode="split">Split</button>
         <button type="button" class="md-mode-btn" data-md-mode="edit">Write</button>
         <button type="button" class="md-mode-btn" data-md-mode="preview">Preview</button>
@@ -130,6 +177,14 @@
         <span id="md-file-status" class="status-clean">manuscript.md</span>
         <span id="md-word-count" class="muted">0 words</span>
       </div>
+    </div>
+
+    <div id="md-ref-drawer" class="md-ref-drawer" hidden>
+      <span><strong>Headings:</strong> <code># Act</code> <code>## Chapter</code> <code>### Scene</code> <code>#! Unnumbered</code></span>
+      <span><strong>Breaks:</strong> <code>###</code> (scene break) <code>---</code> (rule)</span>
+      <span><strong>Inline:</strong> <code>**bold**</code> <code>*italic*</code> <code>==highlight==</code> <code>~~strike~~</code></span>
+      <span><strong>Tags:</strong> <code>@tag:</code> <code>@pov:</code> <code>@char:</code> <code>@location:</code> <code>@time:</code> <code>@plot:</code></span>
+      <span><strong>Notes:</strong> <code>%synopsis:</code> <code>%short:</code> <code>% comment</code> <code>%~ ignored</code></span>
     </div>
 
     <div id="md-workspace" class="md-workspace mode-split">
