@@ -3,210 +3,198 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>StoryEngine — Relational Story Outliner</title>
+  <title>StoryEngine v1.1 — Relational Story Architecture</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <header class="topbar">
-    <div class="topbar-row">
-      <div class="brand-group">
-        <strong class="brand-title">StoryEngine</strong>
-        <span class="pk-tag">NOV_01</span>
-        <span id="dirty-indicator" class="status-clean">Saved</span>
-        <span id="storage-target" class="muted"></span>
-      </div>
-
-      <nav class="tab-nav" aria-label="Workspace Views">
-        <button type="button" class="tab-btn active" data-view="editor">Tree &amp; Editor</button>
-        <button type="button" class="tab-btn" data-view="timeline">Timeline</button>
-        <button type="button" class="tab-btn" data-view="layers">Clue &amp; Layer Ledger</button>
-        <button type="button" class="tab-btn" data-view="rules">Rules &amp; Audit</button>
-        <button type="button" class="tab-btn" data-view="manuscript">Manuscript (.md)</button>
-      </nav>
+    <div class="brand">
+      <span class="brand-badge">SE v1.1</span>
+      <span id="project-title-display" class="project-title">Untitled Story</span>
+      <span id="dirty-indicator" class="dirty-badge hidden" title="Unsaved JSON changes">Unsaved</span>
     </div>
 
-    <div class="toolbar-row">
-      <button type="button" id="btn-new">New</button>
-      <button type="button" id="btn-open" title="Open Local JSON File">Open</button>
-      <button type="button" id="btn-save" class="primary" title="Save Local JSON File">Save</button>
-      <button type="button" id="btn-save-as" title="Save As Local JSON File">Save As</button>
-      <button type="button" id="btn-export-md" title="Export Read-Only Story Bible Markdown">Export .md</button>
+    <nav class="tab-nav" id="main-tabs" role="tablist">
+      <button class="tab-btn active" data-tab="blueprint" role="tab">Blueprint / Flow</button>
+      <button class="tab-btn" data-tab="tree" role="tab">Tree &amp; Editor</button>
+      <button class="tab-btn" data-tab="timeline" role="tab">Timeline</button>
+      <button class="tab-btn" data-tab="ledger" role="tab">Clue &amp; Layer Ledger</button>
+      <button class="tab-btn" data-tab="audit" role="tab">Rules &amp; Audit</button>
+      <button class="tab-btn" data-tab="manuscript" role="tab">Manuscript (.md)</button>
+    </nav>
+
+    <div class="file-actions" title="Relational JSON Database Actions">
+      <span class="toolbar-label">JSON:</span>
+      <button id="btn-new-json" class="btn btn-secondary" title="Start a fresh story database">New</button>
+      <button id="btn-open-json" class="btn btn-secondary" title="Open story_state.json">Open</button>
+      <button id="btn-save-json" class="btn btn-primary" title="Save story_state.json">Save</button>
+      <button id="btn-save-as-json" class="btn btn-secondary" title="Save JSON as a new file">Save As</button>
+      <button id="btn-export-bible" class="btn btn-accent" title="Export Story Bible Markdown">Export .md</button>
     </div>
   </header>
 
-  <!-- View 1: Three-Pane Tree & Relational Editor -->
-  <main id="view-editor" class="workspace active">
-    <aside class="pane pane-tree">
-      <div class="pane-header">
-        <span>STRUCTURE &amp; ENTITIES</span>
-        <select id="quick-add-select" aria-label="Add Record">
-          <option value="">+ Add Record...</option>
-          <option value="acts">+ Act (ACT_)</option>
-          <option value="chapters">+ Chapter (CHP_)</option>
-          <option value="scenes">+ Scene (SC_)</option>
-          <option value="scene_subs">+ Scene Sub (SUB_)</option>
-          <option value="beats">+ Beat (BT_)</option>
-          <option value="layers">+ Layer: Crumb / Clue / Reveal (LYR_)</option>
-          <option value="characters">+ Character (CHAR_)</option>
-          <option value="timeline">+ Timeline Anchor (TM_)</option>
-          <option value="rules">+ Rule / Constraint (RL_)</option>
-        </select>
-      </div>
-      <div id="tree-container" class="pane-body"></div>
-    </aside>
+  <div id="status-bar" class="status-bar">
+    <span id="status-message">Ready — Load Signal_story_state.json or begin mapping logic blocks in Blueprint / Flow.</span>
+    <span id="file-handle-label" class="file-label">No JSON file bound</span>
+  </div>
 
-    <section class="pane pane-editor">
-      <div class="pane-header">
-        <h3 id="editor-heading">SELECT OR CREATE A RECORD</h3>
-        <div id="editor-actions"></div>
-      </div>
-      <div id="form-container" class="pane-body">
-        <p class="muted">Choose any node in the left tree or create a new record above.</p>
+  <main id="workspace" class="workspace">
+    <!-- TAB 1: BLUEPRINT / FLOW -->
+    <section id="tab-blueprint" class="tab-panel active">
+      <div class="blueprint-layout">
+        <!-- Left Pane: Logic Blocks & Independent Timeline Slots -->
+        <div class="bp-left-pane">
+          <div class="pane-header">
+            <div class="subtab-group">
+              <button class="subtab-btn active" data-bp-subtab="blocks">Logic Blocks (<span id="bp-block-count">0</span>)</button>
+              <button class="subtab-btn" data-bp-subtab="timeline-slots">Timeline Slots (<span id="bp-tm-count">0</span>)</button>
+            </div>
+            <div class="pane-actions">
+              <button id="btn-add-block" class="btn btn-primary btn-sm">+ Add Block</button>
+              <button id="btn-quick-add-tm" class="btn btn-secondary btn-sm">+ Timeline Slot</button>
+            </div>
+          </div>
+
+          <!-- Sub-panel A: Logic Blocks List & Editor -->
+          <div id="bp-subpanel-blocks" class="bp-subpanel active">
+            <div id="bp-block-list" class="bp-block-list"></div>
+            <div id="bp-block-editor" class="bp-editor-card"></div>
+          </div>
+
+          <!-- Sub-panel B: Independent Timeline Slots Manager -->
+          <div id="bp-subpanel-timeline-slots" class="bp-subpanel">
+            <div class="helper-banner">
+              <strong>Independent Timeline Spine:</strong> Define historical eras, timestamps, or narrative anchors here without tying them to a single scene. Link blocks, scenes, beats, or clues to any <code>TM_</code> slot.
+            </div>
+            <div id="bp-tm-list" class="bp-tm-list"></div>
+            <div id="bp-tm-editor" class="bp-editor-card"></div>
+          </div>
+        </div>
+
+        <!-- Right Pane: Visual Flowchart & Mermaid Markdown -->
+        <div class="bp-right-pane">
+          <div class="pane-header">
+            <div class="subtab-group">
+              <button class="subtab-btn active" data-diagram-mode="visual">Visual Control Flow</button>
+              <button class="subtab-btn" data-diagram-mode="mermaid">Mermaid Markdown (.md)</button>
+            </div>
+            <div class="pane-actions">
+              <button id="btn-copy-mermaid" class="btn btn-secondary btn-sm">Copy Mermaid</button>
+              <button id="btn-export-blueprint-md" class="btn btn-secondary btn-sm">Download Blueprint .md</button>
+            </div>
+          </div>
+
+          <div id="bp-visual-canvas" class="bp-visual-canvas active"></div>
+          <div id="bp-mermaid-pane" class="bp-mermaid-pane">
+            <pre id="bp-mermaid-code" class="code-preview"></pre>
+          </div>
+        </div>
       </div>
     </section>
 
-    <aside class="pane pane-inspector">
-      <div class="pane-header">
-        <span>RELATIONAL CONTEXT</span>
-      </div>
-      <div id="inspector-container" class="pane-body">
-        <p class="muted">Linked beats, layers, timeline anchors, and active rules appear here.</p>
-      </div>
-    </aside>
-  </main>
+    <!-- TAB 2: TREE & EDITOR -->
+    <section id="tab-tree" class="tab-panel">
+      <div class="tree-layout">
+        <aside class="tree-sidebar">
+          <div class="pane-header">
+            <span>Story Hierarchy</span>
+            <select id="add-record-select" class="compact-select" aria-label="Add Record">
+              <option value="">+ Add Record...</option>
+              <option value="characters">Character (CHAR_)</option>
+              <option value="acts">Act (ACT_)</option>
+              <option value="chapters">Chapter (CHP_)</option>
+              <option value="scenes">Scene (SC_)</option>
+              <option value="scene_subs">Scene Sub (SUB_)</option>
+              <option value="beats">Beat (BT_)</option>
+              <option value="layers">Clue / Layer (LYR_)</option>
+              <option value="timeline">Timeline Slot (TM_)</option>
+              <option value="rules">Rule / Law (RL_)</option>
+              <option value="blocks">Logic Block (BLK_)</option>
+            </select>
+          </div>
+          <div id="tree-container" class="tree-container"></div>
+        </aside>
 
-  <!-- View 2: Chronological Timeline Report -->
-  <section id="view-timeline" class="report-view">
-    <div class="report-header">
-      <h2>Chronological Timeline Anchors</h2>
-    </div>
-    <div id="timeline-report"></div>
-  </section>
-
-  <!-- View 3: Clue & Layer Ledger -->
-  <section id="view-layers" class="report-view">
-    <div class="report-header">
-      <h2>Clue &amp; Layer Ledger</h2>
-      <label for="layer-filter">Filter by Type:
-        <select id="layer-filter">
-          <option value="ALL">All Types</option>
-          <option value="Crumb">Crumb</option>
-          <option value="Clue">Clue</option>
-          <option value="Reveal">Reveal</option>
-        </select>
-      </label>
-    </div>
-    <div id="layers-report"></div>
-  </section>
-
-  <!-- View 4: Rules & Relational Integrity Audit -->
-  <section id="view-rules" class="report-view">
-    <div class="report-header">
-      <h2>Rules &amp; Relational Integrity Audit</h2>
-    </div>
-    <div id="rules-report"></div>
-  </section>
-
-  <!-- View 5: Story Manuscript Markdown Viewer & Editor -->
-  <section id="view-manuscript" class="report-view">
-    <div class="md-toolbar">
-      <div class="md-toolbar-group">
-        <button type="button" id="btn-md-new">New .md</button>
-        <button type="button" id="btn-md-open">Open .md</button>
-        <button type="button" id="btn-md-save" class="primary">Save .md</button>
-        <button type="button" id="btn-md-save-as">Save .md As</button>
-      </div>
-
-      <div class="md-toolbar-group">
-        <select id="md-insert-syntax" aria-label="Insert Markdown or novelWriter Syntax">
-          <option value="">Insert Syntax / Symbol...</option>
-          <optgroup label="Markdown Formatting">
-            <option value="bold">Bold — **text**</option>
-            <option value="italic">Italic — *text*</option>
-            <option value="bolditalic">Bold Italic — ***text***</option>
-            <option value="highlight">Highlight — ==text==</option>
-            <option value="strike">Strikethrough — ~~text~~</option>
-            <option value="code">Inline Code — `code`</option>
-            <option value="quote">Blockquote — &gt; text</option>
-            <option value="bullet">Bullet Item — - item</option>
-            <option value="hr">Horizontal Rule — ---</option>
-          </optgroup>
-          <optgroup label="Headings &amp; Scene Breaks">
-            <option value="h1">Act / Part — # Title</option>
-            <option value="h2">Chapter — ## Title</option>
-            <option value="h3">Scene — ### Title</option>
-            <option value="h4">Section — #### Title</option>
-            <option value="nwd_h1">Unnumbered Title — #! Title</option>
-            <option value="nwd_h2">Unnumbered Chapter — ##! Title</option>
-            <option value="nwd_h3">Unnumbered Scene — ###! Title</option>
-            <option value="scenebreak">Scene Break — ###</option>
-          </optgroup>
-          <optgroup label="novelWriter Metadata &amp; Notes">
-            <option value="tag">Tag Key — @tag:</option>
-            <option value="pov">POV Character — @pov:</option>
-            <option value="char">Characters Present — @char:</option>
-            <option value="location">Location — @location:</option>
-            <option value="time">Timeline Anchor — @time:</option>
-            <option value="plot">Plot / Layer — @plot:</option>
-            <option value="synopsis">Synopsis — %synopsis:</option>
-            <option value="short">Short Beat — %short:</option>
-            <option value="comment">Editor Comment — %</option>
-            <option value="ignored">Ignored Text — %~</option>
-          </optgroup>
-          <optgroup label="Templates">
-            <option value="scene_tpl">Full Scene Header Block</option>
-          </optgroup>
-        </select>
-
-        <select id="md-insert-tag" aria-label="Insert Story Tag">
-          <option value="">Insert Story Tag...</option>
-        </select>
-
-        <button type="button" id="btn-md-ref" title="Toggle Quick Syntax Reference">? Ref</button>
-
-        <label class="md-toggle-label" title="Show or hide % comments and @ metadata lines in preview">
-          <input type="checkbox" id="md-toggle-meta" checked /> Show % / @ Notes
-        </label>
-
-        <button type="button" class="md-mode-btn active" data-md-mode="split">Split</button>
-        <button type="button" class="md-mode-btn" data-md-mode="edit">Write</button>
-        <button type="button" class="md-mode-btn" data-md-mode="preview">Preview</button>
-      </div>
-
-      <div class="md-toolbar-group">
-        <span id="md-file-status" class="status-clean">manuscript.md</span>
-        <span id="md-word-count" class="muted">0 words</span>
-      </div>
-    </div>
-
-    <div id="md-ref-drawer" class="md-ref-drawer" hidden>
-      <span><strong>Headings:</strong> <code># Act</code> <code>## Chapter</code> <code>### Scene</code> <code>#! Unnumbered</code></span>
-      <span><strong>Breaks:</strong> <code>###</code> (scene break) <code>---</code> (rule)</span>
-      <span><strong>Inline:</strong> <code>**bold**</code> <code>*italic*</code> <code>==highlight==</code> <code>~~strike~~</code></span>
-      <span><strong>Tags:</strong> <code>@tag:</code> <code>@pov:</code> <code>@char:</code> <code>@location:</code> <code>@time:</code> <code>@plot:</code></span>
-      <span><strong>Notes:</strong> <code>%synopsis:</code> <code>%short:</code> <code>% comment</code> <code>%~ ignored</code></span>
-    </div>
-
-    <div id="md-workspace" class="md-workspace mode-split">
-      <aside class="md-outline-pane">
-        <div class="pane-header"><span>SECTIONS</span></div>
-        <div id="md-outline-list" class="pane-body">
-          <p class="muted">Add <code>#</code> headings in your Markdown to navigate sections.</p>
+        <div class="editor-main">
+          <div id="record-editor-container" class="record-editor-container"></div>
         </div>
-      </aside>
 
-      <div class="md-editor-pane">
-        <textarea
-          id="md-editor"
-          class="md-editor-textarea"
-          spellcheck="true"
-          placeholder="# Act I&#10;## Chapter 1&#10;&#10;Write or open your story Markdown here..."
-        ></textarea>
+        <aside class="context-sidebar">
+          <div class="pane-header">
+            <span>Relational Context</span>
+          </div>
+          <div id="context-inspector" class="context-inspector"></div>
+        </aside>
       </div>
+    </section>
 
-      <div id="md-preview" class="md-preview-pane"></div>
-    </div>
-  </section>
+    <!-- TAB 3: TIMELINE -->
+    <section id="tab-timeline" class="tab-panel">
+      <div class="single-pane-container">
+        <div class="pane-header">
+          <h2>Master Chronological Timeline (Independent Axis)</h2>
+          <button id="btn-timeline-add" class="btn btn-primary btn-sm">+ Add Timeline Slot (TM_)</button>
+        </div>
+        <div id="timeline-report-container" class="report-container"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: CLUE & LAYER LEDGER -->
+    <section id="tab-ledger" class="tab-panel">
+      <div class="single-pane-container">
+        <div class="pane-header">
+          <h2>Clue, Breadcrumb &amp; Layer Ledger</h2>
+          <button id="btn-ledger-add" class="btn btn-primary btn-sm">+ Add Clue / Layer (LYR_)</button>
+        </div>
+        <div id="ledger-report-container" class="report-container"></div>
+      </div>
+    </section>
+
+    <!-- TAB 5: RULES & AUDIT -->
+    <section id="tab-audit" class="tab-panel">
+      <div class="single-pane-container">
+        <div class="pane-header">
+          <h2>Story Rules, Laws &amp; Relational Integrity Audit</h2>
+          <button id="btn-rule-add" class="btn btn-primary btn-sm">+ Add Rule (RL_)</button>
+        </div>
+        <div id="audit-report-container" class="report-container"></div>
+      </div>
+    </section>
+
+    <!-- TAB 6: MANUSCRIPT (.MD) -->
+    <section id="tab-manuscript" class="tab-panel">
+      <div class="manuscript-layout">
+        <div class="ms-editor-pane">
+          <div class="pane-header">
+            <div class="ms-toolbar-left">
+              <span class="toolbar-label">.MD File:</span>
+              <button id="btn-open-md" class="btn btn-secondary btn-sm">Open .md</button>
+              <button id="btn-save-md" class="btn btn-primary btn-sm">Save .md</button>
+              <button id="btn-save-as-md" class="btn btn-secondary btn-sm">Save .md As</button>
+              <span id="md-file-label" class="file-label">unsaved_draft.md</span>
+            </div>
+            <div class="directive-bar">
+              <button class="dir-btn" data-snippet="@tag: ">@tag</button>
+              <button class="dir-btn" data-snippet="@pov: ">@pov</button>
+              <button class="dir-btn" data-snippet="@char: ">@char</button>
+              <button class="dir-btn" data-snippet="@location: ">@loc</button>
+              <button class="dir-btn" data-snippet="@plot: ">@plot</button>
+              <button class="dir-btn" data-snippet="@time: ">@time</button>
+              <button class="dir-btn" data-snippet="%synopsis: ">%syn</button>
+            </div>
+          </div>
+          <textarea id="manuscript-textarea" class="manuscript-textarea" spellcheck="true" placeholder="# Act I&#10;## Chapter 1&#10;### Scene Title&#10;@tag: SC_01&#10;@pov: CHAR_01&#10;@time: TM_01&#10;%synopsis: Scene summary...&#10;&#10;Write your prose here..."></textarea>
+        </div>
+
+        <div class="ms-preview-pane">
+          <div class="pane-header">
+            <span>Live Directive &amp; Prose Preview</span>
+          </div>
+          <div id="manuscript-preview" class="manuscript-preview"></div>
+        </div>
+      </div>
+    </section>
+  </main>
 
   <script type="module" src="./ui.js"></script>
 </body>
