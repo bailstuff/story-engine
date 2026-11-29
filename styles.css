@@ -339,3 +339,25 @@ th { background: var(--panel); color: var(--muted); position: sticky; top: 0; }
   padding: 0 3px;
   border-radius: 2px;
 }
+/* Collapsible Markdown / novelWriter Quick Reference Drawer */
+.md-ref-drawer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 8px 14px;
+  background: var(--bg, #0d1117);
+  border-bottom: 1px solid var(--border, #30363d);
+  font-size: 0.82rem;
+  color: var(--muted, #8b949e);
+}
+
+.md-ref-drawer[hidden] {
+  display: none;
+}
+
+.md-ref-drawer code {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--panel, #161b22);
+  color: #79c0ff;
+}
