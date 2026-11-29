@@ -284,7 +284,6 @@ function renderInspector() {
 
   els.inspector.innerHTML = html;
 }
-
 function renderReports() {
   if (els.timelineReport) {
     const timelineRows = Object.entries(db.state.timeline)
