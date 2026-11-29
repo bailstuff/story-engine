@@ -1,329 +1,526 @@
-export const SCHEMA_RULES = {
-  novel:      { prefix: "NOV",  label: "Novel",      parentTables: [] },
-  characters: { prefix: "CHAR", label: "Character",  parentTables: [] },
-  acts:       { prefix: "ACT",  label: "Act",        parentTables: ["novel"] },
-  chapters:   { prefix: "CHP",  label: "Chapter",    parentTables: ["acts"] },
-  scenes:     { prefix: "SC",   label: "Scene",      parentTables: ["chapters"] },
-  scene_subs: { prefix: "SUB",  label: "Scene Sub",  parentTables: ["scenes"] },
-  beats:      { prefix: "BT",   label: "Beat",       parentTables: ["scenes", "scene_subs"] },
-  layers:     { prefix: "LYR",  label: "Layer",      parentTables: ["scenes", "scene_subs"] },
-  timeline:   { prefix: "TM",   label: "Timeline",   parentTables: ["acts", "chapters", "scenes", "beats", "layers"] },
-  rules:      { prefix: "RL",   label: "Rule",       parentTables: ["novel", "characters", "acts", "chapters", "scenes", "scene_subs", "beats", "layers"] }
+export const TABLE_CONFIG = {
+  novel: { label: 'Novel', prefix: 'NOV' },
+  characters: { label: 'Character', prefix: 'CHAR' },
+  acts: { label: 'Act', prefix: 'ACT' },
+  chapters: { label: 'Chapter', prefix: 'CHP' },
+  scenes: { label: 'Scene', prefix: 'SC' },
+  scene_subs: { label: 'Scene Sub', prefix: 'SUB' },
+  beats: { label: 'Beat', prefix: 'BT' },
+  layers: { label: 'Clue / Layer', prefix: 'LYR' },
+  timeline: { label: 'Timeline Slot', prefix: 'TM' },
+  rules: { label: 'Rule / Law', prefix: 'RL' },
+  blocks: { label: 'Logic Block', prefix: 'BLK' }
 };
 
-export function createEmptyState() {
-  const now = new Date().toISOString();
-  return {
-    schema_version: "1.1",
-    novel: {
-      NOV_01: {
-        timestamp: now,
-        title: "Untitled Novel",
-        notes: "",
-        description_detail: ""
-      }
-    },
-    characters: {},
-    acts: {},
-    chapters: {},
-    scenes: {},
-    scene_subs: {},
-    beats: {},
-    layers: {},
-    timeline: {},
-    rules: {}
-  };
-}
+export const STRUCTURAL_TO_TABLE = {
+  Act: 'acts',
+  Chapter: 'chapters',
+  Scene: 'scenes',
+  'Scene Sub': 'scene_subs',
+  Beat: 'beats'
+};
 
 export class StoryDB {
-  constructor(state = createEmptyState()) {
-    this.state = this.normalizeState(state);
-    this.fileHandle = null;
+  constructor() {
+    this.state = this.createEmptyState();
+    this.dirty = false;
   }
 
-  normalizeState(raw) {
-    const base = createEmptyState();
-    for (const table of Object.keys(SCHEMA_RULES)) {
-      base[table] = raw[table] && typeof raw[table] === "object" ? raw[table] : {};
-    }
-    if (raw.schema_version) base.schema_version = raw.schema_version;
-    return base;
-  }
-
-  pkExistsGlobally(pk) {
-    return Object.keys(SCHEMA_RULES).some(tbl => Object.hasOwn(this.state[tbl], pk));
-  }
-
-  findTableForPK(pk) {
-    return Object.keys(SCHEMA_RULES).find(tbl => Object.hasOwn(this.state[tbl], pk)) || null;
-  }
-
-  mintPK(prefix) {
-    let i = 1;
-    let candidate = `${prefix}_${String(i).padStart(2, "0")}`;
-    while (this.pkExistsGlobally(candidate)) {
-      i++;
-      candidate = `${prefix}_${String(i).padStart(2, "0")}`;
-    }
-    return candidate;
-  }
-
-  validateFK(fkValue, allowedTables) {
-    if (!fkValue) return false;
-    return allowedTables.some(tbl => Object.hasOwn(this.state[tbl], fkValue));
-  }
-
-  getValidParents(table) {
-    const allowed = SCHEMA_RULES[table]?.parentTables || [];
-    const options = [];
-    for (const tbl of allowed) {
-      for (const [pk, row] of Object.entries(this.state[tbl])) {
-        const label = row.title || row.primary_alias_operational_name || row.legal_name || pk;
-        options.push({ pk, table: tbl, label: `${pk} — ${label}` });
-      }
-    }
-    return options;
-  }
-
-  defaultPayload(table) {
-    const parents = this.getValidParents(table);
-    const defaultTarget = parents[0]?.pk || "";
-    const base = { timestamp: new Date().toISOString(), title: "", notes: "", description_detail: "" };
-
-    switch (table) {
-      case "characters":
-        return {
-          timestamp: base.timestamp,
-          legal_name: "",
-          primary_alias_operational_name: "",
-          callsigns_handles: "",
-          role_archetype: "",
-          public_occupation_cover_identity: "",
-          true_affiliation_faction: "",
-          age_dob: "",
-          education_credentials: "",
-          back_story: "",
-          heritage_ethnicity: "",
-          skin_tone: "",
-          hair: "",
-          eyes: "",
-          build_height: "",
-          default_facial_expression_demeanor: "",
-          distinguishing_marks_scars_tells: "",
-          wardrobe_public_cover: "",
-          wardrobe_operational_tactical: "",
-          notes: ""
-        };
-      case "scenes":
-        return { ...base, target: defaultTarget, scene_number: Object.keys(this.state.scenes).length + 1, character_tags: [] };
-      case "beats":
-        return { ...base, target: defaultTarget, order: Object.keys(this.state.beats).length + 1, character_tags: [] };
-      case "layers":
-        return { ...base, target: defaultTarget, beat_tag: "", type: "Crumb", order: Object.keys(this.state.layers).length + 1, character_tags_aware: [] };
-      case "timeline":
-        return { ...base, target: defaultTarget, timeline_position: "Day 01 - 08:00", sort_index: (Object.keys(this.state.timeline).length + 1) * 100 };
-      case "rules":
-        return { ...base, target: defaultTarget || "NOV_01", category: "Operational" };
-      default:
-        return { ...base, target: defaultTarget };
-    }
-  }
-
-  insert(table, customRow = null) {
-    const rule = SCHEMA_RULES[table];
-    if (!rule) throw new Error(`Unknown table: ${table}`);
-    const row = customRow || this.defaultPayload(table);
-
-    if (rule.parentTables.length > 0 && !this.validateFK(row.target, rule.parentTables)) {
-      throw new Error(`Cannot create ${rule.label}: create a valid parent (${rule.parentTables.join(" or ")}) first.`);
-    }
-
-    const pk = this.mintPK(rule.prefix);
-    this.state[table][pk] = row;
-    return pk;
-  }
-
-  update(table, pk, updatedFields) {
-    const rule = SCHEMA_RULES[table];
-    if (!Object.hasOwn(this.state[table], pk)) throw new Error(`PK ${pk} not found in ${table}`);
-    if (rule.parentTables.length > 0 && updatedFields.target && !this.validateFK(updatedFields.target, rule.parentTables)) {
-      throw new Error(`Invalid Foreign Key target: ${updatedFields.target}`);
-    }
-    this.state[table][pk] = {
-      ...this.state[table][pk],
-      ...updatedFields,
-      timestamp: new Date().toISOString()
+  createEmptyState() {
+    return {
+      schema_version: '1.1',
+      novel: {
+        NOV_01: {
+          timestamp: new Date().toISOString(),
+          title: 'Untitled Story',
+          notes: '',
+          description_detail: ''
+        }
+      },
+      characters: {},
+      acts: {},
+      chapters: {},
+      scenes: {},
+      scene_subs: {},
+      beats: {},
+      layers: {},
+      timeline: {},
+      rules: {},
+      blocks: {}
     };
   }
 
-  renamePK(table, oldPK, newPKRaw) {
-    const newPK = newPKRaw.trim().toUpperCase();
-    if (!newPK || newPK === oldPK) return oldPK;
-    if (this.pkExistsGlobally(newPK)) throw new Error(`Primary Key "${newPK}" already exists.`);
-
-    this.state[table][newPK] = this.state[table][oldPK];
-    delete this.state[table][oldPK];
-
-    for (const tbl of Object.keys(SCHEMA_RULES)) {
-      for (const row of Object.values(this.state[tbl])) {
-        if (row.target === oldPK) row.target = newPK;
-        if (row.beat_tag === oldPK) row.beat_tag = newPK;
-        if (Array.isArray(row.character_tags)) {
-          row.character_tags = row.character_tags.map(id => (id === oldPK ? newPK : id));
-        }
-        if (Array.isArray(row.character_tags_aware)) {
-          row.character_tags_aware = row.character_tags_aware.map(id => (id === oldPK ? newPK : id));
-        }
-      }
+  loadFromJSON(rawObj) {
+    const base = this.createEmptyState();
+    if (!rawObj || typeof rawObj !== 'object') {
+      throw new Error('Invalid JSON structure.');
     }
-    return newPK;
+
+    const next = {
+      schema_version: rawObj.schema_version || '1.1',
+      novel: rawObj.novel && Object.keys(rawObj.novel).length ? rawObj.novel : base.novel,
+      characters: rawObj.characters || {},
+      acts: rawObj.acts || {},
+      chapters: rawObj.chapters || {},
+      scenes: rawObj.scenes || {},
+      scene_subs: rawObj.scene_subs || {},
+      beats: rawObj.beats || {},
+      layers: rawObj.layers || {},
+      timeline: rawObj.timeline || {},
+      rules: rawObj.rules || {},
+      blocks: rawObj.blocks || {}
+    };
+
+    this.state = next;
+    this.dirty = false;
+    return this.state;
   }
 
-  deletePK(table, pk) {
-    if (table === "novel" && pk === "NOV_01") throw new Error("Cannot delete root NOV_01.");
-    const dependents = this.findDependents(pk);
-    if (dependents.length > 0) {
-      throw new Error(`ON DELETE RESTRICT: ${pk} is referenced by ${dependents.map(d => d.pk).join(", ")}.`);
+  exportJSONString() {
+    return JSON.stringify(this.state, null, 2);
+  }
+
+  markDirty() {
+    this.dirty = true;
+  }
+
+  mintPK(table) {
+    const cfg = TABLE_CONFIG[table];
+    if (!cfg) throw new Error(`Unknown table: ${table}`);
+    const prefix = `${cfg.prefix}_`;
+    const existing = Object.keys(this.state[table] || {});
+    let maxNum = 0;
+    for (const key of existing) {
+      if (key.startsWith(prefix)) {
+        const num = parseInt(key.slice(prefix.length), 10);
+        if (!Number.isNaN(num) && num > maxNum) maxNum = num;
+      }
+    }
+    return `${prefix}${String(maxNum + 1).padStart(2, '0')}`;
+  }
+
+  getRecord(table, pk) {
+    return this.state[table]?.[pk] || null;
+  }
+
+  findRecordByPK(pk) {
+    if (!pk) return null;
+    for (const table of Object.keys(TABLE_CONFIG)) {
+      if (this.state[table] && this.state[table][pk]) {
+        return { table, pk, record: this.state[table][pk] };
+      }
+    }
+    return null;
+  }
+
+  getRecordLabel(pk) {
+    const found = this.findRecordByPK(pk);
+    if (!found) return pk || '(None)';
+    const r = found.record;
+    const title =
+      r.title ||
+      r.primary_alias_operational_name ||
+      r.legal_name ||
+      '(Untitled)';
+    return `${pk}: ${title}`;
+  }
+
+  createRecord(table, initialData = {}) {
+    const pk = this.mintPK(table);
+    const now = new Date().toISOString();
+    const defaults = this.getDefaultTemplate(table);
+    this.state[table][pk] = {
+      timestamp: now,
+      ...defaults,
+      ...initialData
+    };
+    this.markDirty();
+    return pk;
+  }
+
+  updateRecord(table, pk, patch) {
+    if (!this.state[table]?.[pk]) return false;
+    this.state[table][pk] = {
+      ...this.state[table][pk],
+      ...patch,
+      timestamp: new Date().toISOString()
+    };
+    this.markDirty();
+    return true;
+  }
+
+  deleteRecord(table, pk) {
+    if (!this.state[table]?.[pk]) return false;
+    if (table === 'novel' && Object.keys(this.state.novel).length <= 1) {
+      return false;
     }
     delete this.state[table][pk];
+
+    // Clear linked_pk references on blocks if target tree node was deleted
+    for (const blk of Object.values(this.state.blocks)) {
+      if (blk.linked_pk === pk) {
+        blk.linked_pk = '';
+      }
+    }
+    this.markDirty();
+    return true;
   }
 
-  findDependents(pk) {
-    const hits = [];
-    for (const [tbl, rows] of Object.entries(this.state)) {
-      if (tbl === "schema_version") continue;
-      for (const [childPK, row] of Object.entries(rows)) {
-        if (row.target === pk || row.beat_tag === pk) {
-          hits.push({ table: tbl, pk: childPK, row });
+  getDefaultTemplate(table) {
+    const novelPK = Object.keys(this.state.novel)[0] || 'NOV_01';
+    const firstAct = Object.keys(this.state.acts)[0] || '';
+    const firstChp = Object.keys(this.state.chapters)[0] || '';
+    const firstSc = Object.keys(this.state.scenes)[0] || '';
+
+    switch (table) {
+      case 'novel':
+        return { title: 'New Novel', notes: '', description_detail: '' };
+      case 'characters':
+        return {
+          legal_name: '',
+          primary_alias_operational_name: 'New Character',
+          callsigns_handles: '',
+          role_archetype: '',
+          public_occupation_cover_identity: '',
+          true_affiliation_faction: '',
+          age_dob: '',
+          education_credentials: '',
+          back_story: '',
+          heritage_ethnicity: '',
+          skin_tone: '',
+          hair: '',
+          eyes: '',
+          build_height: '',
+          default_facial_expression_demeanor: '',
+          distinguishing_marks_scars_tells: '',
+          wardrobe_public_cover: '',
+          wardrobe_operational_tactical: '',
+          notes: ''
+        };
+      case 'acts':
+        return { title: 'New Act', target: novelPK, description_detail: '', notes: '' };
+      case 'chapters':
+        return { title: 'New Chapter', target: firstAct, description_detail: '', notes: '' };
+      case 'scenes':
+        return {
+          title: 'New Scene',
+          target: firstChp,
+          scene_number: Object.keys(this.state.scenes).length + 1,
+          character_tags: [],
+          timeline_tag: '',
+          description_detail: '',
+          notes: ''
+        };
+      case 'scene_subs':
+        return { title: 'New Sub-Scene', target: firstSc, timeline_tag: '', description_detail: '', notes: '' };
+      case 'beats':
+        return {
+          title: 'New Beat',
+          target: firstSc,
+          sort_index: Object.keys(this.state.beats).length + 1,
+          timeline_tag: '',
+          description_detail: '',
+          notes: ''
+        };
+      case 'layers':
+        return {
+          title: 'New Clue / Layer',
+          target: firstSc,
+          layer_type: 'Clue',
+          beat_tag: '',
+          sort_index: Object.keys(this.state.layers).length + 1,
+          timeline_tag: '',
+          character_tags_aware: [],
+          description_detail: '',
+          notes: ''
+        };
+      case 'timeline':
+        return {
+          title: 'New Timeline Anchor',
+          sort_index: (Object.keys(this.state.timeline).length + 1) * 10,
+          timeline_position: '',
+          target: '',
+          description_detail: '',
+          notes: ''
+        };
+      case 'rules':
+        return {
+          title: 'New Story Rule',
+          target: novelPK,
+          category: 'Structural',
+          description_detail: '',
+          notes: ''
+        };
+      case 'blocks':
+        return {
+          title: 'New Logic Block',
+          sort_index: (Object.keys(this.state.blocks).length + 1) * 10,
+          timeline_tag: '',
+          structural_type: 'Unassigned',
+          parent_target: '',
+          linked_pk: '',
+          character_tags: [],
+          trigger_input: '',
+          friction_constraint: '',
+          state_change: '',
+          notes: ''
+        };
+      default:
+        return { title: 'New Record', description_detail: '', notes: '' };
+    }
+  }
+
+  getSortedBlocks() {
+    return Object.entries(this.state.blocks || {})
+      .map(([pk, rec]) => ({ pk, ...rec }))
+      .sort((a, b) => (Number(a.sort_index) || 0) - (Number(b.sort_index) || 0) || a.pk.localeCompare(b.pk));
+  }
+
+  getSortedTimeline() {
+    return Object.entries(this.state.timeline || {})
+      .map(([pk, rec]) => ({ pk, ...rec }))
+      .sort((a, b) => (Number(a.sort_index) || 0) - (Number(b.sort_index) || 0) || a.pk.localeCompare(b.pk));
+  }
+
+  moveBlock(pk, direction) {
+    const sorted = this.getSortedBlocks();
+    const idx = sorted.findIndex((b) => b.pk === pk);
+    if (idx === -1) return false;
+    const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (swapIdx < 0 || swapIdx >= sorted.length) return false;
+
+    const temp = sorted[idx];
+    sorted[idx] = sorted[swapIdx];
+    sorted[swapIdx] = temp;
+
+    sorted.forEach((item, i) => {
+      this.state.blocks[item.pk].sort_index = (i + 1) * 10;
+    });
+    this.markDirty();
+    return true;
+  }
+
+  resolveDefaultParentForBlock(blockPK, targetTable) {
+    const novelPK = Object.keys(this.state.novel)[0] || 'NOV_01';
+    if (targetTable === 'acts') return novelPK;
+
+    const sorted = this.getSortedBlocks();
+    const idx = sorted.findIndex((b) => b.pk === blockPK);
+    const parentTableMap = {
+      chapters: 'acts',
+      scenes: 'chapters',
+      scene_subs: 'scenes',
+      beats: 'scenes'
+    };
+    const neededTable = parentTableMap[targetTable];
+    if (!neededTable) return novelPK;
+
+    // Look backward in the Blueprint flow for the nearest promoted parent of the needed tier
+    for (let i = idx - 1; i >= 0; i--) {
+      const candidate = sorted[i];
+      if (candidate.linked_pk) {
+        const found = this.findRecordByPK(candidate.linked_pk);
+        if (found && found.table === neededTable) {
+          return candidate.linked_pk;
         }
       }
     }
-    return hits;
+
+    // Fallback to most recent record in that parent table
+    const keys = Object.keys(this.state[neededTable] || {});
+    return keys.length ? keys[keys.length - 1] : '';
+  }
+
+  promoteBlockToTree(blockPK) {
+    const blk = this.state.blocks?.[blockPK];
+    if (!blk) return { ok: false, message: 'Block not found.' };
+
+    const targetTable = STRUCTURAL_TO_TABLE[blk.structural_type];
+    if (!targetTable) {
+      return {
+        ok: false,
+        message: 'Choose a Structural Type (Act, Chapter, Scene, Scene Sub, or Beat) before syncing to the Tree.'
+      };
+    }
+
+    const parentTarget =
+      blk.parent_target || this.resolveDefaultParentForBlock(blockPK, targetTable);
+
+    const logicSummary = [
+      blk.trigger_input ? `Trigger (Input): ${blk.trigger_input}` : '',
+      blk.friction_constraint ? `Friction / Constraint: ${blk.friction_constraint}` : '',
+      blk.state_change ? `State Change (Output): ${blk.state_change}` : ''
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const payload = {
+      title: blk.title || 'Untitled',
+      target: parentTarget,
+      description_detail: logicSummary,
+      notes: blk.notes || ''
+    };
+
+    if (targetTable === 'scenes') {
+      payload.character_tags = Array.isArray(blk.character_tags) ? [...blk.character_tags] : [];
+      payload.timeline_tag = blk.timeline_tag || '';
+    } else if (targetTable === 'scene_subs' || targetTable === 'beats') {
+      payload.timeline_tag = blk.timeline_tag || '';
+    }
+
+    let linkedPK = blk.linked_pk;
+    const existing = linkedPK ? this.findRecordByPK(linkedPK) : null;
+
+    if (existing && existing.table === targetTable) {
+      this.updateRecord(targetTable, linkedPK, payload);
+    } else {
+      linkedPK = this.createRecord(targetTable, payload);
+    }
+
+    this.updateRecord('blocks', blockPK, {
+      parent_target: parentTarget,
+      linked_pk: linkedPK
+    });
+
+    return {
+      ok: true,
+      pk: linkedPK,
+      table: targetTable,
+      message: `Synced ${blockPK} → ${linkedPK} (${blk.structural_type}).`
+    };
+  }
+
+  getTimelineReferences(tmPK) {
+    const refs = [];
+    for (const [pk, blk] of Object.entries(this.state.blocks || {})) {
+      if (blk.timeline_tag === tmPK) {
+        refs.push({ pk, table: 'blocks', title: blk.title || '(Untitled Block)' });
+      }
+    }
+    for (const table of ['scenes', 'scene_subs', 'beats', 'layers']) {
+      for (const [pk, rec] of Object.entries(this.state[table] || {})) {
+        if (rec.timeline_tag === tmPK) {
+          refs.push({ pk, table, title: rec.title || '(Untitled)' });
+        }
+      }
+    }
+    return refs;
+  }
+
+  getRelationalContext(table, pk) {
+    const rec = this.getRecord(table, pk);
+    if (!rec) return null;
+
+    const novelPK = Object.keys(this.state.novel)[0] || 'NOV_01';
+    const activeRules = Object.entries(this.state.rules || {})
+      .filter(([, r]) => r.target === novelPK || r.target === pk || r.target === rec.target)
+      .map(([rpk, r]) => ({ pk: rpk, ...r }));
+
+    const incomingChildren = [];
+    for (const [tName, rows] of Object.entries(this.state)) {
+      if (tName === 'schema_version' || !rows || typeof rows !== 'object') continue;
+      for (const [childPK, childRec] of Object.entries(rows)) {
+        if (childRec.target === pk || childRec.beat_tag === pk || childRec.linked_pk === pk) {
+          incomingChildren.push({
+            pk: childPK,
+            table: tName,
+            title: childRec.title || childRec.primary_alias_operational_name || '(Untitled)'
+          });
+        }
+      }
+    }
+
+    const timelineSlot = rec.timeline_tag ? this.findRecordByPK(rec.timeline_tag) : null;
+    const timelineRefs = table === 'timeline' ? this.getTimelineReferences(pk) : [];
+
+    return {
+      activeRules,
+      incomingChildren,
+      timelineSlot,
+      timelineRefs
+    };
   }
 
   auditIntegrity() {
     const issues = [];
-    for (const [tbl, rule] of Object.entries(SCHEMA_RULES)) {
-      for (const [pk, row] of Object.entries(this.state[tbl])) {
-        if (rule.parentTables.length > 0 && !this.validateFK(row.target, rule.parentTables)) {
-          issues.push({ table: tbl, pk, issue: `Broken target FK "${row.target}"` });
+
+    // 1. Check foreign keys across hierarchical tables
+    const fkTables = ['acts', 'chapters', 'scenes', 'scene_subs', 'beats', 'layers', 'rules'];
+    for (const table of fkTables) {
+      for (const [pk, rec] of Object.entries(this.state[table] || {})) {
+        if (rec.target && !this.findRecordByPK(rec.target)) {
+          issues.push({
+            severity: 'error',
+            pk,
+            message: `${pk} points to missing target "${rec.target}".`
+          });
         }
-        if (row.beat_tag && !this.validateFK(row.beat_tag, ["beats"])) {
-          issues.push({ table: tbl, pk, issue: `Broken beat_tag FK "${row.beat_tag}"` });
+        if (rec.beat_tag && !this.findRecordByPK(rec.beat_tag)) {
+          issues.push({
+            severity: 'error',
+            pk,
+            message: `${pk} points to missing beat_tag "${rec.beat_tag}".`
+          });
         }
-      }
-    }
-    return issues;
-  }
-
-  exportMarkdown() {
-    const lines = [];
-    const novel = this.state.novel.NOV_01 || { title: "Untitled Novel" };
-    lines.push(`# ${novel.title} (NOV_01)`, "");
-    if (novel.notes) lines.push(`> ${novel.notes}`, "");
-    if (novel.description_detail) lines.push(novel.description_detail, "");
-
-    lines.push("## Characters", "");
-    for (const [pk, c] of Object.entries(this.state.characters)) {
-      lines.push(`### ${pk}: ${c.primary_alias_operational_name || c.legal_name || "Unnamed"}`);
-      lines.push(`- **Legal Name:** ${c.legal_name} | **Alias:** ${c.primary_alias_operational_name}`);
-      lines.push(`- **Cover:** ${c.public_occupation_cover_identity} | **Affiliation:** ${c.true_affiliation_faction}`);
-      if (c.back_story) lines.push(`- **Backstory:** ${c.back_story}`);
-      lines.push("");
-    }
-
-    lines.push("## Active Rules", "");
-    for (const [pk, r] of Object.entries(this.state.rules)) {
-      lines.push(`- **[${pk}] (${r.category} -> ${r.target}) ${r.title}:** ${r.description_detail || r.notes}`);
-    }
-    lines.push("", "## Structural Outline", "");
-
-    for (const [actPK, act] of Object.entries(this.state.acts)) {
-      lines.push(`### ${actPK}: ${act.title}`);
-      const chapters = Object.entries(this.state.chapters).filter(([, ch]) => ch.target === actPK);
-      for (const [chPK, ch] of chapters) {
-        lines.push(`#### ${chPK}: ${ch.title}`);
-        const scenes = Object.entries(this.state.scenes)
-          .filter(([, sc]) => sc.target === chPK)
-          .sort((a, b) => (a[1].scene_number || 0) - (b[1].scene_number || 0));
-        for (const [scPK, sc] of scenes) {
-          lines.push(`##### ${scPK} (Scene ${sc.scene_number}): ${sc.title}`);
-          if (sc.description_detail) lines.push(sc.description_detail, "");
-          const beats = Object.entries(this.state.beats)
-            .filter(([, b]) => b.target === scPK)
-            .sort((a, b) => (a[1].order || 0) - (b[1].order || 0));
-          for (const [btPK, bt] of beats) {
-            lines.push(`- **Beat ${bt.order} (${btPK}):** ${bt.title} — ${bt.description_detail || bt.notes}`);
-          }
-          const layers = Object.entries(this.state.layers)
-            .filter(([, l]) => l.target === scPK)
-            .sort((a, b) => (a[1].order || 0) - (b[1].order || 0));
-          for (const [lyPK, ly] of layers) {
-            lines.push(`- *Layer [${ly.type}] (${lyPK}):* ${ly.title} — ${ly.description_detail || ly.notes}`);
-          }
-          lines.push("");
+        if (rec.timeline_tag && !this.findRecordByPK(rec.timeline_tag)) {
+          issues.push({
+            severity: 'warning',
+            pk,
+            message: `${pk} references missing timeline_tag "${rec.timeline_tag}".`
+          });
         }
       }
     }
-    return lines.join("\n");
-  }
 
-  async openFromDisk() {
-    if ("showOpenFilePicker" in window) {
-      [this.fileHandle] = await window.showOpenFilePicker({
-        types: [{ description: "Story State JSON", accept: { "application/json": [".json"] } }]
-      });
-      const file = await this.fileHandle.getFile();
-      this.state = this.normalizeState(JSON.parse(await file.text()));
-      return;
-    }
-    return new Promise((resolve, reject) => {
-      const input = document.createElement("input");
-      input.type = "file";
-      input.accept = ".json";
-      input.onchange = async (e) => {
-        try {
-          const text = await e.target.files[0].text();
-          this.state = this.normalizeState(JSON.parse(text));
-          resolve();
-        } catch (err) {
-          reject(err);
+    // 2. Check character tag references
+    for (const [pk, sc] of Object.entries(this.state.scenes || {})) {
+      for (const cTag of sc.character_tags || []) {
+        if (!this.state.characters?.[cTag]) {
+          issues.push({
+            severity: 'error',
+            pk,
+            message: `${pk} references missing character "${cTag}".`
+          });
         }
-      };
-      input.click();
-    });
-  }
+      }
+    }
+    for (const [pk, lyr] of Object.entries(this.state.layers || {})) {
+      for (const cTag of lyr.character_tags_aware || []) {
+        if (!this.state.characters?.[cTag]) {
+          issues.push({
+            severity: 'error',
+            pk,
+            message: `${pk} aware list references missing character "${cTag}".`
+          });
+        }
+      }
+    }
 
-async saveToDisk(forceSaveAs = false, customFilename = "story_state.json") {
-    const json = JSON.stringify(this.state, null, 2);
-
-    // 1. Desktop Chromium (Windows, Linux, ChromeOS): bind or re-bind file handle
-    if ("showSaveFilePicker" in window) {
-      if (!this.fileHandle || forceSaveAs) {
-        this.fileHandle = await window.showSaveFilePicker({
-          suggestedName: customFilename,
-          types: [{ description: "Story State JSON", accept: { "application/json": [".json"] } }]
+    // 3. Check Blueprint blocks status
+    for (const [pk, blk] of Object.entries(this.state.blocks || {})) {
+      if (blk.timeline_tag && !this.findRecordByPK(blk.timeline_tag)) {
+        issues.push({
+          severity: 'warning',
+          pk,
+          message: `Blueprint block ${pk} references missing timeline slot "${blk.timeline_tag}".`
         });
       }
-      const writable = await this.fileHandle.createWritable();
-      await writable.write(json);
-      await writable.close();
-      return this.fileHandle.name;
+      if (blk.linked_pk && !this.findRecordByPK(blk.linked_pk)) {
+        issues.push({
+          severity: 'warning',
+          pk,
+          message: `Blueprint block ${pk} links to missing tree record "${blk.linked_pk}" (re-sync needed).`
+        });
+      }
+      if (blk.structural_type !== 'Unassigned' && !blk.linked_pk) {
+        issues.push({
+          severity: 'info',
+          pk,
+          message: `Blueprint block ${pk} is tagged as "${blk.structural_type}" but has not been synced to the Tree yet.`
+        });
+      }
     }
 
-    // 2. Android / Firefox fallback: prompt for filename on Save As
-    let filename = customFilename;
-    if (forceSaveAs) {
-      const entered = prompt("Save local JSON as:", customFilename);
-      if (!entered) return null;
-      filename = entered.endsWith(".json") ? entered : `${entered}.json`;
-    }
-
-    const blob = new Blob([json], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    a.click();
-    return filename;
+    return issues;
   }
 }
