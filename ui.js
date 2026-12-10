@@ -1,1398 +1,1034 @@
-import { StoryDB, TABLE_CONFIG, STRUCTURAL_TO_TABLE } from './db.js';
+import { StoryDB, SIGNAL_TO_SOURCE_CONFIG, TABLE_CONFIG } from './db.js';
 import {
-  escapeHtml,
-  generateMermaidFlowchart,
-  generateBlueprintMarkdown,
-  generateStoryBibleMarkdown,
-  renderManuscriptPreview
+  renderSceneCardMarkdown,
+  renderFirstDraftMarkdown,
+  compileSceneAIPacket,
+  renderTimelineSpineMarkdown,
+  renderEvidenceMatrixMarkdown
 } from './markdown.js';
 
-class StoryUI {
+function esc(val) {
+  return String(val ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function linesToArray(text) {
+  return String(text || '')
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function arrayToLines(arr) {
+  return Array.isArray(arr) ? arr.join('\n') : '';
+}
+
+function downloadTextFile(filename, content, mimeType = 'text/markdown;charset=utf-8') {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+class StoryEngineApp {
   constructor() {
     this.db = new StoryDB();
     this.activeTab = 'blueprint';
-    this.bpSubtab = 'blocks';
-    this.diagramMode = 'visual';
+    this.activeBpSubtab = 'blocks';
+    this.activeDiagramMode = 'visual';
 
-    this.selectedBlockPK = null;
-    this.selectedTmPK = null;
-    this.selectedTree = { table: 'novel', pk: 'NOV_01' };
+    this.selectedBlockPK = '';
+    this.selectedTmPK = '';
+    this.selectedTreeTable = 'scenes';
+    this.selectedTreePK = '';
 
     this.jsonFileHandle = null;
     this.mdFileHandle = null;
     this.mdFileName = 'unsaved_draft.md';
+    this.aiPacketPreview = '';
+    this.aiPacketScenePK = '';
 
-    this.bindEvents();
+    this._init();
+  }
+
+  _init() {
+    this._bindGlobalEvents();
     this.renderAll();
   }
 
-  setStatus(msg) {
-    const el = document.getElementById('status-message');
-    if (el) el.textContent = msg;
+  setStatus(msg, handleLabel = null) {
+    const statusEl = document.getElementById('status-message');
+    if (statusEl) statusEl.textContent = msg;
+    if (handleLabel !== null) {
+      const lbl = document.getElementById('file-handle-label');
+      if (lbl) lbl.textContent = handleLabel;
+    }
   }
 
-  refreshHeaderBadges() {
-    const novel = Object.values(this.db.state.novel)[0];
-    document.getElementById('project-title-display').textContent = novel?.title || 'Untitled Story';
+  _updateHeaderState() {
+    const novel = Object.values(this.db.state.novel || {})[0];
+    const titleEl = document.getElementById('project-title-display');
+    if (titleEl) {
+      titleEl.textContent = novel?.title || 'Untitled Story';
+    }
     const dirtyEl = document.getElementById('dirty-indicator');
-    dirtyEl.classList.toggle('hidden', !this.db.dirty);
+    if (dirtyEl) {
+      dirtyEl.classList.toggle('hidden', !this.db.dirty);
+    }
   }
 
-  bindEvents() {
-    // Main Workspace Tabs
+  _switchTab(tabName) {
+    this.activeTab = tabName;
     document.querySelectorAll('#main-tabs .tab-btn').forEach((btn) => {
-      btn.addEventListener('click', () => this.switchTab(btn.dataset.tab));
+      btn.classList.toggle('active', btn.dataset.tab === tabName);
     });
+    document.querySelectorAll('#workspace .tab-panel').forEach((panel) => {
+      panel.classList.toggle('active', panel.id === `tab-${tabName}`);
+    });
+    this.renderActiveTab();
+  }
 
-    // Blueprint Subtabs
-    document.querySelectorAll('[data-bp-subtab]').forEach((btn) => {
+  _bindGlobalEvents() {
+    // Main tabs
+    document.querySelectorAll('#main-tabs .tab-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.bpSubtab = btn.dataset.bpSubtab;
-        document.querySelectorAll('[data-bp-subtab]').forEach((b) =>
-          b.classList.toggle('active', b.dataset.bpSubtab === this.bpSubtab)
-        );
-        document.getElementById('bp-subpanel-blocks').classList.toggle('active', this.bpSubtab === 'blocks');
-        document.getElementById('bp-subpanel-timeline-slots').classList.toggle('active', this.bpSubtab === 'timeline-slots');
-        this.renderBlueprint();
+        if (btn.dataset.tab) this._switchTab(btn.dataset.tab);
       });
     });
 
-    // Diagram Mode Subtabs
-    document.querySelectorAll('[data-diagram-mode]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.diagramMode = btn.dataset.diagramMode;
-        document.querySelectorAll('[data-diagram-mode]').forEach((b) =>
-          b.classList.toggle('active', b.dataset.diagramMode === this.diagramMode)
-        );
-        document.getElementById('bp-visual-canvas').classList.toggle('active', this.diagramMode === 'visual');
-        document.getElementById('bp-mermaid-pane').classList.toggle('active', this.diagramMode === 'mermaid');
-      });
-    });
-
-    // Blueprint Action Buttons
-    document.getElementById('btn-add-block').addEventListener('click', () => {
-      const pk = this.db.createRecord('blocks');
-      this.selectedBlockPK = pk;
-      this.bpSubtab = 'blocks';
-      this.syncBpSubtabUI();
-      this.renderAll();
-      this.setStatus(`Created logic block ${pk}.`);
-    });
-
-    document.getElementById('btn-quick-add-tm').addEventListener('click', () => {
-      const pk = this.db.createRecord('timeline');
-      this.selectedTmPK = pk;
-      this.bpSubtab = 'timeline-slots';
-      this.syncBpSubtabUI();
-      this.renderAll();
-      this.setStatus(`Created independent timeline slot ${pk}.`);
-    });
-
-    document.getElementById('btn-copy-mermaid').addEventListener('click', async () => {
-      const code = generateMermaidFlowchart(this.db);
-      try {
-        await navigator.clipboard.writeText(code);
-        this.setStatus('Mermaid flowchart copied to clipboard.');
-      } catch {
-        this.setStatus('Clipboard access blocked — switch to Mermaid Markdown view to copy manually.');
-      }
-    });
-
-    document.getElementById('btn-export-blueprint-md').addEventListener('click', () => {
-      const md = generateBlueprintMarkdown(this.db);
-      this.downloadTextFile('Story_Blueprint.md', md, 'text/markdown');
-      this.setStatus('Downloaded Story_Blueprint.md.');
-    });
-
-    // JSON File Toolbar
-    document.getElementById('btn-new-json').addEventListener('click', () => {
-      if (this.db.dirty && !confirm('Discard unsaved JSON changes and start a new project?')) return;
+    // JSON & Bible export actions
+    document.getElementById('btn-new-json')?.addEventListener('click', () => {
       this.db = new StoryDB();
       this.jsonFileHandle = null;
-      this.selectedBlockPK = null;
-      this.selectedTmPK = null;
-      this.selectedTree = { table: 'novel', pk: 'NOV_01' };
-      document.getElementById('file-handle-label').textContent = 'No JSON file bound';
+      this.selectedBlockPK = '';
+      this.selectedTmPK = '';
+      this.selectedTreePK = '';
+      this.setStatus('Created fresh Signal-to-Source v2.1 database.', 'No JSON file bound');
       this.renderAll();
-      this.setStatus('Initialized new story database.');
     });
 
-    document.getElementById('btn-open-json').addEventListener('click', () => this.openJSONFile());
-    document.getElementById('btn-save-json').addEventListener('click', () => this.saveJSONFile(false));
-    document.getElementById('btn-save-as-json').addEventListener('click', () => this.saveJSONFile(true));
-    document.getElementById('btn-export-bible').addEventListener('click', () => {
-      const md = generateStoryBibleMarkdown(this.db);
-      this.downloadTextFile('Story_Bible_Export.md', md, 'text/markdown');
-      this.setStatus('Exported Story_Bible_Export.md.');
+    document.getElementById('btn-open-json')?.addEventListener('click', () => this._openJSON());
+    document.getElementById('btn-save-json')?.addEventListener('click', () => this._saveJSON(false));
+    document.getElementById('btn-save-as-json')?.addEventListener('click', () => this._saveJSON(true));
+    document.getElementById('btn-export-bible')?.addEventListener('click', () => this._exportStoryBibleMarkdown());
+
+    // Blueprint subtabs & actions
+    document.querySelectorAll('[data-bp-subtab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.activeBpSubtab = btn.dataset.bpSubtab;
+        document.querySelectorAll('[data-bp-subtab]').forEach((b) => {
+          b.classList.toggle('active', b === btn);
+        });
+        document.getElementById('bp-subpanel-blocks')?.classList.toggle('active', this.activeBpSubtab === 'blocks');
+        document.getElementById('bp-subpanel-timeline-slots')?.classList.toggle('active', this.activeBpSubtab === 'timeline-slots');
+      });
     });
 
-    // Tree Add Record Dropdown
-    document.getElementById('add-record-select').addEventListener('change', (e) => {
+    document.querySelectorAll('[data-diagram-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.activeDiagramMode = btn.dataset.diagramMode;
+        document.querySelectorAll('[data-diagram-mode]').forEach((b) => {
+          b.classList.toggle('active', b === btn);
+        });
+        const isVisual = this.activeDiagramMode === 'visual';
+        document.getElementById('bp-visual-canvas')?.classList.toggle('active', isVisual);
+        document.getElementById('bp-mermaid-pane')?.classList.toggle('active', !isVisual);
+      });
+    });
+
+    document.getElementById('btn-add-block')?.addEventListener('click', () => {
+      const pk = this.db.createRecord('blocks');
+      this.selectedBlockPK = pk;
+      this.setStatus(`Added Logic Block ${pk}.`);
+      this.renderBlueprint();
+    });
+
+    document.getElementById('btn-quick-add-tm')?.addEventListener('click', () => {
+      const pk = this.db.createRecord('timeline');
+      this.selectedTmPK = pk;
+      this.setStatus(`Added Timeline Slot ${pk}.`);
+      this.renderBlueprint();
+    });
+
+    document.getElementById('btn-copy-mermaid')?.addEventListener('click', async () => {
+      const code = this._buildMermaidDiagram();
+      await this._copyToClipboard(code, 'Copied Mermaid diagram to clipboard.');
+    });
+
+    document.getElementById('btn-export-blueprint-md')?.addEventListener('click', () => {
+      const md = [
+        renderTimelineSpineMarkdown(this.db),
+        '',
+        '```mermaid',
+        this._buildMermaidDiagram(),
+        '```'
+      ].join('\n');
+      downloadTextFile('00-overarching-timeline.md', md);
+      this.setStatus('Downloaded 00-overarching-timeline.md.');
+    });
+
+    // Tree add record dropdown
+    document.getElementById('add-record-select')?.addEventListener('change', (e) => {
       const table = e.target.value;
+      e.target.value = '';
       if (!table) return;
       const pk = this.db.createRecord(table);
-      this.selectedTree = { table, pk };
-      e.target.value = '';
-      this.renderAll();
-      this.setStatus(`Added ${pk} (${TABLE_CONFIG[table].label}).`);
+      this.selectedTreeTable = table;
+      this.selectedTreePK = pk;
+      this.setStatus(`Created ${pk} (${TABLE_CONFIG[table]?.label || table}).`);
+      this.renderTreeAndEditor();
     });
 
-    // Report Quick-Add Buttons
-    document.getElementById('btn-timeline-add').addEventListener('click', () => {
+    // Quick-add buttons on Timeline, Ledger, Rules tabs
+    document.getElementById('btn-timeline-add')?.addEventListener('click', () => {
       const pk = this.db.createRecord('timeline');
-      this.selectedTree = { table: 'timeline', pk };
-      this.switchTab('tree');
-      this.setStatus(`Created timeline slot ${pk}.`);
+      this.selectedTmPK = pk;
+      this.setStatus(`Added Timeline Slot ${pk}.`);
+      this.renderTimelineTab();
     });
 
-    document.getElementById('btn-ledger-add').addEventListener('click', () => {
+    document.getElementById('btn-ledger-add')?.addEventListener('click', () => {
       const pk = this.db.createRecord('layers');
-      this.selectedTree = { table: 'layers', pk };
-      this.switchTab('tree');
-      this.setStatus(`Created clue/layer ${pk}.`);
+      this.selectedTreeTable = 'layers';
+      this.selectedTreePK = pk;
+      this.setStatus(`Added Clue / Layer ${pk}.`);
+      this.renderLedgerTab();
     });
 
-    document.getElementById('btn-rule-add').addEventListener('click', () => {
+    document.getElementById('btn-rule-add')?.addEventListener('click', () => {
       const pk = this.db.createRecord('rules');
-      this.selectedTree = { table: 'rules', pk };
-      this.switchTab('tree');
-      this.setStatus(`Created rule ${pk}.`);
+      this.selectedTreeTable = 'rules';
+      this.selectedTreePK = pk;
+      this.setStatus(`Added Rule ${pk}.`);
+      this.renderAuditTab();
     });
 
-    // Manuscript (.md) Controls
-    document.getElementById('btn-open-md').addEventListener('click', () => this.openMarkdownFile());
-    document.getElementById('btn-save-md').addEventListener('click', () => this.saveMarkdownFile(false));
-    document.getElementById('btn-save-as-md').addEventListener('click', () => this.saveMarkdownFile(true));
+    // Manuscript tab controls
+    document.getElementById('btn-open-md')?.addEventListener('click', () => this._openMarkdownFile());
+    document.getElementById('btn-save-md')?.addEventListener('click', () => this._saveMarkdownFile(false));
+    document.getElementById('btn-save-as-md')?.addEventListener('click', () => this._saveMarkdownFile(true));
 
-    const msArea = document.getElementById('manuscript-textarea');
-    msArea.addEventListener('input', () => {
-      document.getElementById('manuscript-preview').innerHTML = renderManuscriptPreview(msArea.value, this.db);
+    document.getElementById('manuscript-textarea')?.addEventListener('input', () => {
+      this.renderManuscriptPreview();
     });
 
-    document.querySelectorAll('.dir-btn').forEach((btn) => {
+    document.querySelectorAll('.directive-bar .dir-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const snippet = btn.dataset.snippet || '';
-        const start = msArea.selectionStart;
-        const end = msArea.selectionEnd;
-        msArea.value = msArea.value.slice(0, start) + snippet + msArea.value.slice(end);
-        msArea.focus();
-        msArea.selectionStart = msArea.selectionEnd = start + snippet.length;
-        document.getElementById('manuscript-preview').innerHTML = renderManuscriptPreview(msArea.value, this.db);
+        const snippet = btn.dataset.snippet;
+        if (snippet) this._insertAtCursor(document.getElementById('manuscript-textarea'), snippet);
       });
     });
   }
 
-  syncBpSubtabUI() {
-    document.querySelectorAll('[data-bp-subtab]').forEach((b) =>
-      b.classList.toggle('active', b.dataset.bpSubtab === this.bpSubtab)
-    );
-    document.getElementById('bp-subpanel-blocks').classList.toggle('active', this.bpSubtab === 'blocks');
-    document.getElementById('bp-subpanel-timeline-slots').classList.toggle('active', this.bpSubtab === 'timeline-slots');
+  async _copyToClipboard(text, successMsg) {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        this.setStatus(successMsg);
+        return;
+      }
+    } catch {
+      // Fallback below
+    }
+    this.setStatus('Clipboard write not available in this browser context.');
   }
 
-  switchTab(tabId) {
-    this.activeTab = tabId;
-    document.querySelectorAll('#main-tabs .tab-btn').forEach((btn) =>
-      btn.classList.toggle('active', btn.dataset.tab === tabId)
-    );
-    document.querySelectorAll('.tab-panel').forEach((panel) =>
-      panel.classList.toggle('active', panel.id === `tab-${tabId}`)
-    );
-    this.renderAll();
-  }
-
-  renderAll() {
-    this.refreshHeaderBadges();
-    this.renderBlueprint();
-    this.renderTreeAndEditor();
-    this.renderTimelineReport();
-    this.renderLedgerReport();
-    this.renderAuditReport();
-    const msArea = document.getElementById('manuscript-textarea');
-    document.getElementById('manuscript-preview').innerHTML = renderManuscriptPreview(msArea.value, this.db);
-  }
-
-  /* =========================================================
-     FILE SYSTEM ACCESS API + FALLBACK DOWNLOADS
-     ========================================================= */
-  async openJSONFile() {
+  async _openJSON() {
     try {
       if (window.showOpenFilePicker) {
         const [handle] = await window.showOpenFilePicker({
-          types: [{ description: 'JSON Story State', accept: { 'application/json': ['.json'] } }]
+          types: [{ description: 'Story Engine JSON', accept: { 'application/json': ['.json'] } }]
         });
         const file = await handle.getFile();
         const text = await file.text();
         this.db.loadFromJSON(JSON.parse(text));
         this.jsonFileHandle = handle;
-        document.getElementById('file-handle-label').textContent = file.name;
-      } else {
-        const text = await this.fallbackPickFile('.json');
-        if (!text) return;
-        this.db.loadFromJSON(JSON.parse(text.content));
-        document.getElementById('file-handle-label').textContent = text.name;
+        this.setStatus(`Loaded ${file.name} (schema v${this.db.state.schema_version}).`, file.name);
+        this.renderAll();
+        return;
       }
 
-      const blocks = this.db.getSortedBlocks();
-      this.selectedBlockPK = blocks[0]?.pk || null;
-      const tms = this.db.getSortedTimeline();
-      this.selectedTmPK = tms[0]?.pk || null;
-      const novelPK = Object.keys(this.db.state.novel)[0] || 'NOV_01';
-      this.selectedTree = { table: 'novel', pk: novelPK };
-
-      this.renderAll();
-      this.setStatus('Loaded JSON database successfully.');
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.json,application/json';
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        const text = await file.text();
+        this.db.loadFromJSON(JSON.parse(text));
+        this.jsonFileHandle = null;
+        this.setStatus(`Loaded ${file.name} (schema v${this.db.state.schema_version}).`, file.name);
+        this.renderAll();
+      };
+      input.click();
     } catch (err) {
-      if (err.name !== 'AbortError') {
-        alert(`Failed to load JSON: ${err.message}`);
+      if (err?.name !== 'AbortError') {
+        this.setStatus(`JSON load error: ${err.message}`);
       }
     }
   }
 
-  async saveJSONFile(forceSaveAs) {
-    const content = this.db.exportJSONString();
+  async _saveJSON(forcePicker = false) {
+    const jsonStr = this.db.exportJSONString();
     try {
       if (window.showSaveFilePicker) {
-        if (!this.jsonFileHandle || forceSaveAs) {
-          this.jsonFileHandle = await window.showSaveFilePicker({
+        let handle = forcePicker ? null : this.jsonFileHandle;
+        if (!handle) {
+          handle = await window.showSaveFilePicker({
             suggestedName: 'Signal_story_state.json',
-            types: [{ description: 'JSON Story State', accept: { 'application/json': ['.json'] } }]
+            types: [{ description: 'Story Engine JSON', accept: { 'application/json': ['.json'] } }]
           });
+          this.jsonFileHandle = handle;
         }
-        const writable = await this.jsonFileHandle.createWritable();
-        await writable.write(content);
+        const writable = await handle.createWritable();
+        await writable.write(jsonStr);
         await writable.close();
-        document.getElementById('file-handle-label').textContent = this.jsonFileHandle.name;
-      } else {
-        this.downloadTextFile('Signal_story_state.json', content, 'application/json');
+        this.db.dirty = false;
+        this._updateHeaderState();
+        this.setStatus(`Saved ${handle.name}.`, handle.name);
+        return;
       }
+
+      downloadTextFile('Signal_story_state.json', jsonStr, 'application/json;charset=utf-8');
       this.db.dirty = false;
-      this.refreshHeaderBadges();
-      this.setStatus('Saved story_state.json.');
+      this._updateHeaderState();
+      this.setStatus('Downloaded Signal_story_state.json.');
     } catch (err) {
-      if (err.name !== 'AbortError') {
-        alert(`Failed to save JSON: ${err.message}`);
+      if (err?.name !== 'AbortError') {
+        this.setStatus(`JSON save error: ${err.message}`);
       }
     }
   }
 
-  async openMarkdownFile() {
+  _exportStoryBibleMarkdown() {
+    const sections = [renderTimelineSpineMarkdown(this.db), '', renderEvidenceMatrixMarkdown(this.db)];
+    for (const scPK of Object.keys(this.db.state.scenes || {})) {
+      sections.push('', renderSceneCardMarkdown(this.db, scPK));
+    }
+    downloadTextFile('story-bible-signal-to-source.md', sections.join('\n'));
+    this.setStatus('Exported Story Bible Markdown (.md).');
+  }
+
+  async _openMarkdownFile() {
     try {
       if (window.showOpenFilePicker) {
         const [handle] = await window.showOpenFilePicker({
-          types: [{ description: 'Markdown / novelWriter', accept: { 'text/markdown': ['.md', '.nwd', '.txt'] } }]
+          types: [{ description: 'Markdown', accept: { 'text/markdown': ['.md'] } }]
         });
         const file = await handle.getFile();
-        document.getElementById('manuscript-textarea').value = await file.text();
+        const text = await file.text();
         this.mdFileHandle = handle;
         this.mdFileName = file.name;
-      } else {
-        const picked = await this.fallbackPickFile('.md,.nwd,.txt');
-        if (!picked) return;
-        document.getElementById('manuscript-textarea').value = picked.content;
-        this.mdFileName = picked.name;
+        const ta = document.getElementById('manuscript-textarea');
+        if (ta) ta.value = text;
+        const lbl = document.getElementById('md-file-label');
+        if (lbl) lbl.textContent = file.name;
+        this.renderManuscriptPreview();
+        this.setStatus(`Opened ${file.name}.`);
+        return;
       }
-      document.getElementById('md-file-label').textContent = this.mdFileName;
-      document.getElementById('manuscript-preview').innerHTML = renderManuscriptPreview(
-        document.getElementById('manuscript-textarea').value,
-        this.db
-      );
-      this.setStatus(`Opened ${this.mdFileName}.`);
-    } catch (err) {
-      if (err.name !== 'AbortError') {
-        alert(`Failed to open Markdown file: ${err.message}`);
-      }
-    }
-  }
 
-  async saveMarkdownFile(forceSaveAs) {
-    const content = document.getElementById('manuscript-textarea').value;
-    try {
-      if (window.showSaveFilePicker) {
-        if (!this.mdFileHandle || forceSaveAs) {
-          this.mdFileHandle = await window.showSaveFilePicker({
-            suggestedName: this.mdFileName || 'draft.md',
-            types: [{ description: 'Markdown / novelWriter', accept: { 'text/markdown': ['.md', '.nwd'] } }]
-          });
-        }
-        const writable = await this.mdFileHandle.createWritable();
-        await writable.write(content);
-        await writable.close();
-        this.mdFileName = this.mdFileHandle.name;
-        document.getElementById('md-file-label').textContent = this.mdFileName;
-      } else {
-        this.downloadTextFile(this.mdFileName || 'draft.md', content, 'text/markdown');
-      }
-      this.setStatus(`Saved ${this.mdFileName}.`);
-    } catch (err) {
-      if (err.name !== 'AbortError') {
-        alert(`Failed to save Markdown file: ${err.message}`);
-      }
-    }
-  }
-
-  downloadTextFile(filename, content, mimeType) {
-    const blob = new Blob([content], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
-  }
-
-  fallbackPickFile(accept) {
-    return new Promise((resolve) => {
       const input = document.createElement('input');
       input.type = 'file';
-      input.accept = accept;
+      input.accept = '.md,text/markdown,text/plain';
       input.onchange = async () => {
         const file = input.files?.[0];
-        if (!file) return resolve(null);
-        resolve({ name: file.name, content: await file.text() });
+        if (!file) return;
+        const text = await file.text();
+        this.mdFileHandle = null;
+        this.mdFileName = file.name;
+        const ta = document.getElementById('manuscript-textarea');
+        if (ta) ta.value = text;
+        const lbl = document.getElementById('md-file-label');
+        if (lbl) lbl.textContent = file.name;
+        this.renderManuscriptPreview();
+        this.setStatus(`Opened ${file.name}.`);
       };
       input.click();
-    });
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        this.setStatus(`Markdown open error: ${err.message}`);
+      }
+    }
   }
 
-  /* =========================================================
-     TAB 1: BLUEPRINT / FLOW RENDERING
-     ========================================================= */
+  async _saveMarkdownFile(forcePicker = false) {
+    const ta = document.getElementById('manuscript-textarea');
+    const content = ta?.value || '';
+    try {
+      if (window.showSaveFilePicker) {
+        let handle = forcePicker ? null : this.mdFileHandle;
+        if (!handle) {
+          handle = await window.showSaveFilePicker({
+            suggestedName: this.mdFileName || 'manuscript_draft.md',
+            types: [{ description: 'Markdown', accept: { 'text/markdown': ['.md'] } }]
+          });
+          this.mdFileHandle = handle;
+          this.mdFileName = handle.name;
+        }
+        const writable = await handle.createWritable();
+        await writable.write(content);
+        await writable.close();
+        const lbl = document.getElementById('md-file-label');
+        if (lbl) lbl.textContent = handle.name;
+        this.setStatus(`Saved ${handle.name}.`);
+        return;
+      }
+
+      downloadTextFile(this.mdFileName || 'manuscript_draft.md', content);
+      this.setStatus(`Downloaded ${this.mdFileName || 'manuscript_draft.md'}.`);
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        this.setStatus(`Markdown save error: ${err.message}`);
+      }
+    }
+  }
+
+  _insertAtCursor(textarea, text) {
+    if (!textarea) return;
+    const start = textarea.selectionStart ?? textarea.value.length;
+    const end = textarea.selectionEnd ?? textarea.value.length;
+    textarea.value = textarea.value.slice(0, start) + text + textarea.value.slice(end);
+    textarea.focus();
+    const nextPos = start + text.length;
+    textarea.setSelectionRange(nextPos, nextPos);
+    this.renderManuscriptPreview();
+  }
+
+  renderAll() {
+    this._updateHeaderState();
+    this.renderBlueprint();
+    this.renderTreeAndEditor();
+    this.renderTimelineTab();
+    this.renderLedgerTab();
+    this.renderAuditTab();
+    this.renderManuscriptPreview();
+  }
+
+  renderActiveTab() {
+    this._updateHeaderState();
+    switch (this.activeTab) {
+      case 'blueprint':
+        this.renderBlueprint();
+        break;
+      case 'tree':
+        this.renderTreeAndEditor();
+        break;
+      case 'timeline':
+        this.renderTimelineTab();
+        break;
+      case 'ledger':
+        this.renderLedgerTab();
+        break;
+      case 'audit':
+        this.renderAuditTab();
+        break;
+      case 'manuscript':
+        this.renderManuscriptPreview();
+        break;
+    }
+  }
+
+  _buildMermaidDiagram() {
+    const blocks = this.db.getSortedBlocks();
+    if (!blocks.length) {
+      return 'flowchart TD\n  Start["No Logic Blocks yet — click + Add Block"]';
+    }
+    const lines = ['flowchart TD'];
+    blocks.forEach((b, idx) => {
+      const safeTitle = String(b.title || b.pk).replaceAll('"', "'");
+      const meta = [b.stage, b.structural_type !== 'Unassigned' ? b.structural_type : '']
+        .filter(Boolean)
+        .join(' · ');
+      const label = meta ? `${b.pk}: ${safeTitle}<br/><small>${meta}</small>` : `${b.pk}: ${safeTitle}`;
+      lines.push(`  ${b.pk}["${label}"]`);
+      if (idx > 0) {
+        lines.push(`  ${blocks[idx - 1].pk} --> ${b.pk}`);
+      }
+    });
+    return lines.join('\n');
+  }
+
   renderBlueprint() {
     const blocks = this.db.getSortedBlocks();
-    const timelines = this.db.getSortedTimeline();
+    const tmSlots = this.db.getSortedTimeline();
 
-    document.getElementById('bp-block-count').textContent = blocks.length;
-    document.getElementById('bp-tm-count').textContent = timelines.length;
+    const blkCountEl = document.getElementById('bp-block-count');
+    if (blkCountEl) blkCountEl.textContent = String(blocks.length);
+    const tmCountEl = document.getElementById('bp-tm-count');
+    if (tmCountEl) tmCountEl.textContent = String(tmSlots.length);
 
-    if (!this.selectedBlockPK && blocks.length) this.selectedBlockPK = blocks[0].pk;
-    if (!this.selectedTmPK && timelines.length) this.selectedTmPK = timelines[0].pk;
+    if (!this.selectedBlockPK || !this.db.getRecord('blocks', this.selectedBlockPK)) {
+      this.selectedBlockPK = blocks[0]?.pk || '';
+    }
+    if (!this.selectedTmPK || !this.db.getRecord('timeline', this.selectedTmPK)) {
+      this.selectedTmPK = tmSlots[0]?.pk || '';
+    }
 
-    // 1. Left Pane: Logic Block List
     const listEl = document.getElementById('bp-block-list');
-    if (!blocks.length) {
-      listEl.innerHTML = `<div class="helper-banner">No logic blocks yet. Click <strong>+ Add Block</strong> to diagram your first causal state block (Trigger → Friction → State Change).</div>`;
-    } else {
-      listEl.innerHTML = blocks
-        .map((b) => {
-          const sel = b.pk === this.selectedBlockPK ? 'selected' : '';
-          const syncBadge = b.linked_pk
-            ? `<span class="pk-badge green" title="Synced to Tree">${escapeHtml(b.linked_pk)}</span>`
-            : `<span class="pk-badge amber">${escapeHtml(b.structural_type || 'Unassigned')}</span>`;
-          const tmBadge = b.timeline_tag
-            ? `<span class="pk-badge cyan">${escapeHtml(b.timeline_tag)}</span>`
-            : '';
-          return `
-            <div class="bp-list-item ${sel}" data-select-block="${b.pk}">
-              <div class="bp-item-top">
-                <div>
-                  <span class="pk-badge">${b.pk}</span>
-                  <span class="bp-item-title">${escapeHtml(b.title || 'Untitled Block')}</span>
-                </div>
-                <div style="display:flex; gap:4px; align-items:center;">
-                  ${tmBadge}
-                  ${syncBadge}
-                </div>
-              </div>
-              <div class="bp-item-sub">${escapeHtml(b.trigger_input || b.state_change || 'Click to define Trigger, Friction, and State Change...')}</div>
-            </div>
-          `;
-        })
-        .join('');
+    if (listEl) {
+      listEl.innerHTML = blocks.length
+        ? blocks
+            .map(
+              (b) => `
+              <div class="bp-item ${b.pk === this.selectedBlockPK ? 'active' : ''}" data-bp-pk="${esc(b.pk)}">
+                <strong>${esc(b.pk)}: ${esc(b.title || '(Untitled)')}</strong>
+                <div><small>${esc(b.stage || '')} · ${esc(b.structural_type || 'Unassigned')}${b.linked_pk ? ` → ${esc(b.linked_pk)}` : ''}</small></div>
+              </div>`
+            )
+            .join('')
+        : '<p class="muted">No Logic Blocks yet.</p>';
 
-      listEl.querySelectorAll('[data-select-block]').forEach((el) => {
+      listEl.querySelectorAll('[data-bp-pk]').forEach((el) => {
         el.addEventListener('click', () => {
-          this.selectedBlockPK = el.dataset.selectBlock;
+          this.selectedBlockPK = el.dataset.bpPk;
           this.renderBlueprint();
         });
       });
     }
 
-    // 2. Left Pane: Active Block Editor
-    this.renderBlueprintBlockEditor();
-
-    // 3. Left Pane: Independent Timeline Slots List & Editor
-    this.renderBlueprintTimelineManager(timelines);
-
-    // 4. Right Pane: Visual Flowchart & Mermaid Code
-    this.renderVisualFlowchart(blocks, timelines);
-    document.getElementById('bp-mermaid-code').textContent = generateMermaidFlowchart(this.db);
-  }
-
-  renderBlueprintBlockEditor() {
-    const container = document.getElementById('bp-block-editor');
-    const blk = this.selectedBlockPK ? this.db.getRecord('blocks', this.selectedBlockPK) : null;
-
-    if (!blk) {
-      container.innerHTML = `<p style="color: var(--text-muted); margin: 0;">Select or create a Logic Block above to edit its control flow.</p>`;
-      return;
-    }
-
-    const timelines = this.db.getSortedTimeline();
-    const chars = Object.entries(this.db.state.characters || {});
-    const targetTable = STRUCTURAL_TO_TABLE[blk.structural_type];
-
-    // Build parent options based on structural_type
-    const parentTableMap = {
-      Act: 'novel',
-      Chapter: 'acts',
-      Scene: 'chapters',
-      'Scene Sub': 'scenes',
-      Beat: 'scenes'
-    };
-    const parentTable = parentTableMap[blk.structural_type] || '';
-    const parentOptions = parentTable
-      ? Object.keys(this.db.state[parentTable] || {})
-          .map(
-            (pPK) =>
-              `<option value="${pPK}" ${blk.parent_target === pPK ? 'selected' : ''}>${escapeHtml(
-                this.db.getRecordLabel(pPK)
-              )}</option>`
-          )
-          .join('')
-      : '';
-
-    container.innerHTML = `
-      <h3>
-        <span>Editing <span class="pk-badge">${this.selectedBlockPK}</span></span>
-        <div style="display:flex; gap:5px;">
-          <button id="btn-blk-up" class="btn btn-sm" title="Move Block Earlier">↑</button>
-          <button id="btn-blk-down" class="btn btn-sm" title="Move Block Later">↓</button>
-          <button id="btn-blk-delete" class="btn btn-danger btn-sm">Delete</button>
-        </div>
-      </h3>
-      <div class="form-grid">
-        <div class="form-group full-width">
-          <label>Block Title</label>
-          <input type="text" id="blk-title" value="${escapeHtml(blk.title)}" />
-        </div>
-
-        <div class="form-group">
-          <label>Timeline Anchor (Independent TM_)</label>
-          <select id="blk-tm">
-            <option value="">(None / Unanchored)</option>
-            ${timelines
-              .map(
-                (tm) =>
-                  `<option value="${tm.pk}" ${blk.timeline_tag === tm.pk ? 'selected' : ''}>${escapeHtml(
-                    `${tm.pk}${tm.timeline_position ? ' [' + tm.timeline_position + ']' : ''}: ${tm.title}`
-                  )}</option>`
-              )
-              .join('')}
-          </select>
-        </div>
-
-        <div class="form-group">
-          <label>Structural Identification</label>
-          <select id="blk-type">
-            ${['Unassigned', 'Act', 'Chapter', 'Scene', 'Scene Sub', 'Beat']
-              .map(
-                (opt) =>
-                  `<option value="${opt}" ${blk.structural_type === opt ? 'selected' : ''}>${opt}</option>`
-              )
-              .join('')}
-          </select>
-        </div>
-
-        ${
-          targetTable
-            ? `
-          <div class="form-group">
-            <label>Parent Container (${TABLE_CONFIG[parentTable]?.label || 'Parent'})</label>
-            <select id="blk-parent">
-              <option value="">(Auto-resolve from flow)</option>
-              ${parentOptions}
+    const editorEl = document.getElementById('bp-block-editor');
+    if (editorEl) {
+      const blk = this.selectedBlockPK ? this.db.getRecord('blocks', this.selectedBlockPK) : null;
+      if (!blk) {
+        editorEl.innerHTML = '<p class="muted">Select or add a Logic Block to edit.</p>';
+      } else {
+        const stages = Object.keys(SIGNAL_TO_SOURCE_CONFIG.stageRules);
+        const checkpoints = SIGNAL_TO_SOURCE_CONFIG.climbCheckpoints;
+        const structTypes = ['Unassigned', 'Act', 'Chapter', 'Scene', 'Scene Sub', 'Beat'];
+        editorEl.innerHTML = `
+          <h4>Block Editor (${esc(this.selectedBlockPK)})</h4>
+          <label>Title <input type="text" data-b-field="title" value="${esc(blk.title)}" /></label>
+          <label>Stage
+            <select data-b-field="stage">
+              ${stages.map((s) => `<option value="${esc(s)}" ${blk.stage === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
             </select>
+          </label>
+          <label>Climb Checkpoint
+            <select data-b-field="climb_checkpoint">
+              ${checkpoints.map((c) => `<option value="${esc(c)}" ${blk.climb_checkpoint === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+            </select>
+          </label>
+          <label>Structural Type
+            <select data-b-field="structural_type">
+              ${structTypes.map((t) => `<option value="${esc(t)}" ${blk.structural_type === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+            </select>
+          </label>
+          <label>Trigger (Input) <input type="text" data-b-field="trigger_input" value="${esc(blk.trigger_input)}" /></label>
+          <label>Friction / Constraint <input type="text" data-b-field="friction_constraint" value="${esc(blk.friction_constraint)}" /></label>
+          <label>State Change (Output) <input type="text" data-b-field="state_change" value="${esc(blk.state_change)}" /></label>
+          <div class="btn-row">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-save-block">Save Block</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-promote-block">Sync to Tree</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-move-block-up">↑</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-move-block-down">↓</button>
           </div>
-          <div class="form-group" style="justify-content: flex-end;">
-            <label>Tree Synchronization</label>
-            <div style="display:flex; gap:6px;">
-              <button id="btn-sync-block" class="btn btn-accent" style="flex:1;">
-                ${blk.linked_pk ? `Update ${blk.linked_pk}` : `Promote to ${blk.structural_type}`}
-              </button>
-              ${
-                blk.linked_pk
-                  ? `<button id="btn-jump-tree" class="btn btn-secondary" title="Open in Tree & Editor">Open →</button>`
-                  : ''
-              }
-            </div>
-          </div>
-        `
-            : ''
-        }
+        `;
 
-        <div class="form-group full-width">
-          <label>1. Trigger (Input — What enters or sparks this block?)</label>
-          <textarea id="blk-trigger">${escapeHtml(blk.trigger_input)}</textarea>
-        </div>
+        document.getElementById('btn-save-block')?.addEventListener('click', () => {
+          const patch = {};
+          editorEl.querySelectorAll('[data-b-field]').forEach((inp) => {
+            patch[inp.dataset.bField] = inp.value;
+          });
+          this.db.updateRecord('blocks', this.selectedBlockPK, patch);
+          this.setStatus(`Saved ${this.selectedBlockPK}.`);
+          this.renderBlueprint();
+        });
 
-        <div class="form-group full-width">
-          <label>2. Friction / Constraint (Rule, cover limit, or adversary resistance)</label>
-          <textarea id="blk-friction">${escapeHtml(blk.friction_constraint)}</textarea>
-        </div>
+        document.getElementById('btn-promote-block')?.addEventListener('click', () => {
+          const res = this.db.promoteBlockToTree(this.selectedBlockPK);
+          this.setStatus(res.message);
+          this.renderAll();
+        });
 
-        <div class="form-group full-width">
-          <label>3. State Change (Output — What is permanently different afterward?)</label>
-          <textarea id="blk-output">${escapeHtml(blk.state_change)}</textarea>
-        </div>
+        document.getElementById('btn-move-block-up')?.addEventListener('click', () => {
+          this.db.moveBlock(this.selectedBlockPK, 'up');
+          this.renderBlueprint();
+        });
 
-        <div class="form-group full-width">
-          <label>Characters Involved</label>
-          <div class="checkbox-pill-grid">
-            ${
-              chars.length
-                ? chars
-                    .map(([cPK, cRec]) => {
-                      const checked = (blk.character_tags || []).includes(cPK) ? 'checked' : '';
-                      const label = cRec.primary_alias_operational_name || cRec.legal_name || cPK;
-                      return `<label class="checkbox-pill"><input type="checkbox" data-blk-char="${cPK}" ${checked} /> ${escapeHtml(
-                        `${cPK} (${label.split('(')[0].trim()})`
-                      )}</label>`;
-                    })
-                    .join('')
-                : '<span style="color:var(--text-dim); font-size:12px;">No characters added yet.</span>'
-            }
-          </div>
-        </div>
-
-        <div class="form-group full-width">
-          <label>Author Notes (Meta)</label>
-          <textarea id="blk-notes">${escapeHtml(blk.notes)}</textarea>
-        </div>
-      </div>
-    `;
-
-    const bindInput = (id, field) => {
-      const el = document.getElementById(id);
-      if (!el) return;
-      el.addEventListener('input', () => {
-        this.db.updateRecord('blocks', this.selectedBlockPK, { [field]: el.value });
-        this.refreshHeaderBadges();
-        this.renderBlueprintVisualOnly();
-      });
-      el.addEventListener('change', () => {
-        this.db.updateRecord('blocks', this.selectedBlockPK, { [field]: el.value });
-        this.renderAll();
-      });
-    };
-
-    bindInput('blk-title', 'title');
-    bindInput('blk-tm', 'timeline_tag');
-    bindInput('blk-type', 'structural_type');
-    bindInput('blk-parent', 'parent_target');
-    bindInput('blk-trigger', 'trigger_input');
-    bindInput('blk-friction', 'friction_constraint');
-    bindInput('blk-output', 'state_change');
-    bindInput('blk-notes', 'notes');
-
-    container.querySelectorAll('[data-blk-char]').forEach((cb) => {
-      cb.addEventListener('change', () => {
-        const selected = Array.from(container.querySelectorAll('[data-blk-char]:checked')).map(
-          (x) => x.dataset.blkChar
-        );
-        this.db.updateRecord('blocks', this.selectedBlockPK, { character_tags: selected });
-        this.renderAll();
-      });
-    });
-
-    document.getElementById('btn-blk-up')?.addEventListener('click', () => {
-      if (this.db.moveBlock(this.selectedBlockPK, 'up')) this.renderAll();
-    });
-    document.getElementById('btn-blk-down')?.addEventListener('click', () => {
-      if (this.db.moveBlock(this.selectedBlockPK, 'down')) this.renderAll();
-    });
-    document.getElementById('btn-blk-delete')?.addEventListener('click', () => {
-      if (confirm(`Delete logic block ${this.selectedBlockPK}?`)) {
-        this.db.deleteRecord('blocks', this.selectedBlockPK);
-        this.selectedBlockPK = this.db.getSortedBlocks()[0]?.pk || null;
-        this.renderAll();
+        document.getElementById('btn-move-block-down')?.addEventListener('click', () => {
+          this.db.moveBlock(this.selectedBlockPK, 'down');
+          this.renderBlueprint();
+        });
       }
-    });
-    document.getElementById('btn-sync-block')?.addEventListener('click', () => {
-      const res = this.db.promoteBlockToTree(this.selectedBlockPK);
-      this.renderAll();
-      this.setStatus(res.message);
-    });
-    document.getElementById('btn-jump-tree')?.addEventListener('click', () => {
-      const found = this.db.findRecordByPK(blk.linked_pk);
-      if (found) {
-        this.selectedTree = { table: found.table, pk: found.pk };
-        this.switchTab('tree');
-      }
-    });
-  }
+    }
 
-  renderBlueprintTimelineManager(timelines) {
-    const listEl = document.getElementById('bp-tm-list');
-    const editorEl = document.getElementById('bp-tm-editor');
+    // Timeline slots subpanel
+    const tmListEl = document.getElementById('bp-tm-list');
+    if (tmListEl) {
+      tmListEl.innerHTML = tmSlots.length
+        ? tmSlots
+            .map(
+              (tm) => `
+              <div class="bp-item ${tm.pk === this.selectedTmPK ? 'active' : ''}" data-tm-pk="${esc(tm.pk)}">
+                <strong>${esc(tm.pk)}: ${esc(tm.title || '(Untitled)')}</strong>
+                <div><small>${esc(tm.climb_checkpoint || '')} · ${esc(tm.story_clock || tm.timeline_position || '')}</small></div>
+              </div>`
+            )
+            .join('')
+        : '<p class="muted">No Timeline Slots yet.</p>';
 
-    if (!timelines.length) {
-      listEl.innerHTML = `<div style="color:var(--text-muted); font-size:12.5px;">No independent timeline slots yet. Click <strong>+ Timeline Slot</strong> above to add era or timestamp anchors.</div>`;
-    } else {
-      listEl.innerHTML = timelines
-        .map((tm) => {
-          const sel = tm.pk === this.selectedTmPK ? 'selected' : '';
-          const refs = this.db.getTimelineReferences(tm.pk);
-          return `
-            <div class="bp-list-item ${sel}" data-select-tm="${tm.pk}">
-              <div class="bp-item-top">
-                <div>
-                  <span class="pk-badge cyan">${tm.pk}</span>
-                  <span class="bp-item-title">${escapeHtml(tm.title || 'Untitled Slot')}</span>
-                </div>
-                <span class="pk-badge">${escapeHtml(tm.timeline_position || `Order ${tm.sort_index}`)}</span>
-              </div>
-              <div class="bp-item-sub">${escapeHtml(tm.description_detail || 'No summary yet.')}</div>
-              <div style="margin-top:4px; font-size:11px; color:var(--text-dim);">
-                Linked References: ${refs.length ? refs.map((r) => r.pk).join(', ') : 'None yet'}
-              </div>
-            </div>
-          `;
-        })
-        .join('');
-
-      listEl.querySelectorAll('[data-select-tm]').forEach((el) => {
+      tmListEl.querySelectorAll('[data-tm-pk]').forEach((el) => {
         el.addEventListener('click', () => {
-          this.selectedTmPK = el.dataset.selectTm;
+          this.selectedTmPK = el.dataset.tmPk;
           this.renderBlueprint();
         });
       });
     }
 
-    const activeTm = this.selectedTmPK ? this.db.getRecord('timeline', this.selectedTmPK) : null;
-    if (!activeTm) {
-      editorEl.innerHTML = `<p style="color:var(--text-muted); margin:0;">Select or add a Timeline Slot to edit.</p>`;
-      return;
-    }
-
-    const refs = this.db.getTimelineReferences(this.selectedTmPK);
-
-    editorEl.innerHTML = `
-      <h3>
-        <span>Editing <span class="pk-badge cyan">${this.selectedTmPK}</span></span>
-        <button id="btn-tm-del" class="btn btn-danger btn-sm">Delete</button>
-      </h3>
-      <div class="form-grid">
-        <div class="form-group">
-          <label>Sort Order</label>
-          <input type="number" id="bp-tm-sort" value="${Number(activeTm.sort_index) || 10}" />
-        </div>
-        <div class="form-group">
-          <label>Date / Era / Timestamp Position</label>
-          <input type="text" id="bp-tm-pos" placeholder="e.g., T-3 Years or Day 1 — 08:30" value="${escapeHtml(
-            activeTm.timeline_position
-          )}" />
-        </div>
-        <div class="form-group full-width">
-          <label>Timeline Anchor Title</label>
-          <input type="text" id="bp-tm-title" value="${escapeHtml(activeTm.title)}" />
-        </div>
-        <div class="form-group full-width">
-          <label>In-World Event Summary (Description)</label>
-          <textarea id="bp-tm-desc">${escapeHtml(activeTm.description_detail)}</textarea>
-        </div>
-        <div class="form-group full-width">
-          <label>Author Notes</label>
-          <textarea id="bp-tm-notes">${escapeHtml(activeTm.notes)}</textarea>
-        </div>
-        <div class="form-group full-width">
-          <label>Referenced By (Auto-tracked across Blueprint &amp; Tree)</label>
-          <div style="font-size:12px; color:var(--text-muted);">
-            ${
-              refs.length
-                ? refs.map((r) => `<span class="pk-badge" style="margin-right:4px;">${r.pk}: ${escapeHtml(r.title)}</span>`).join('')
-                : 'No blocks or scenes linked to this slot yet.'
-            }
-          </div>
-        </div>
-      </div>
-    `;
-
-    const bindTm = (id, field, isNum = false) => {
-      const el = document.getElementById(id);
-      if (!el) return;
-      el.addEventListener('change', () => {
-        this.db.updateRecord('timeline', this.selectedTmPK, {
-          [field]: isNum ? Number(el.value) : el.value
+    const tmEditorEl = document.getElementById('bp-tm-editor');
+    if (tmEditorEl) {
+      const tm = this.selectedTmPK ? this.db.getRecord('timeline', this.selectedTmPK) : null;
+      if (!tm) {
+        tmEditorEl.innerHTML = '<p class="muted">Select or add a Timeline Slot.</p>';
+      } else {
+        tmEditorEl.innerHTML = `
+          <h4>Timeline Slot (${esc(this.selectedTmPK)})</h4>
+          <label>Title <input type="text" data-tm-field="title" value="${esc(tm.title)}" /></label>
+          <label>Climb Checkpoint <input type="text" data-tm-field="climb_checkpoint" value="${esc(tm.climb_checkpoint)}" /></label>
+          <label>Story Clock <input type="text" data-tm-field="story_clock" value="${esc(tm.story_clock)}" /></label>
+          <label>Elapsed Window <input type="text" data-tm-field="elapsed_window" value="${esc(tm.elapsed_window)}" /></label>
+          <label>Protagonist Track <input type="text" data-tm-field="protagonist_track" value="${esc(tm.protagonist_track)}" /></label>
+          <label>Antagonist Track <input type="text" data-tm-field="antagonist_track" value="${esc(tm.antagonist_track)}" /></label>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-save-tm">Save Slot</button>
+        `;
+        document.getElementById('btn-save-tm')?.addEventListener('click', () => {
+          const patch = {};
+          tmEditorEl.querySelectorAll('[data-tm-field]').forEach((inp) => {
+            patch[inp.dataset.tmField] = inp.value;
+          });
+          this.db.updateRecord('timeline', this.selectedTmPK, patch);
+          this.setStatus(`Saved ${this.selectedTmPK}.`);
+          this.renderBlueprint();
+          this.renderTimelineTab();
         });
-        this.renderAll();
-      });
-    };
-    bindTm('bp-tm-sort', 'sort_index', true);
-    bindTm('bp-tm-pos', 'timeline_position');
-    bindTm('bp-tm-title', 'title');
-    bindTm('bp-tm-desc', 'description_detail');
-    bindTm('bp-tm-notes', 'notes');
-
-    document.getElementById('btn-tm-del')?.addEventListener('click', () => {
-      if (confirm(`Delete timeline slot ${this.selectedTmPK}?`)) {
-        this.db.deleteRecord('timeline', this.selectedTmPK);
-        this.selectedTmPK = this.db.getSortedTimeline()[0]?.pk || null;
-        this.renderAll();
       }
-    });
-  }
-
-  renderBlueprintVisualOnly() {
-    const blocks = this.db.getSortedBlocks();
-    const timelines = this.db.getSortedTimeline();
-    this.renderVisualFlowchart(blocks, timelines);
-    document.getElementById('bp-mermaid-code').textContent = generateMermaidFlowchart(this.db);
-  }
-
-  renderVisualFlowchart(blocks, timelines) {
-    const canvas = document.getElementById('bp-visual-canvas');
-    const parts = [];
-
-    if (timelines.length) {
-      parts.push(`
-        <div class="flow-tm-strip">
-          <div class="flow-tm-strip-title">Independent Timeline Spine (${timelines.length} Slots)</div>
-          <div class="flow-tm-chips">
-            ${timelines
-              .map(
-                (tm) =>
-                  `<span class="flow-tm-chip"><strong>${tm.pk}</strong>${
-                    tm.timeline_position ? ' · ' + escapeHtml(tm.timeline_position) : ''
-                  }: ${escapeHtml(tm.title)}</span>`
-              )
-              .join('')}
-          </div>
-        </div>
-      `);
     }
 
-    if (!blocks.length) {
-      parts.push(`
-        <div class="helper-banner" style="max-width:520px; text-align:center;">
-          Your visual control-flow diagram will appear here as you add <strong>Logic Blocks</strong> on the left.
-        </div>
-      `);
-      canvas.innerHTML = parts.join('');
-      return;
+    const mermaidCodeEl = document.getElementById('bp-mermaid-code');
+    const visualCanvasEl = document.getElementById('bp-visual-canvas');
+    const mermaidText = this._buildMermaidDiagram();
+    if (mermaidCodeEl) mermaidCodeEl.textContent = mermaidText;
+    if (visualCanvasEl) {
+      visualCanvasEl.innerHTML = blocks.length
+        ? `<div class="flow-chain">${blocks
+            .map(
+              (b, i) => `
+              <div class="flow-node">
+                <div class="flow-pk">${esc(b.pk)} · ${esc(b.stage || '')}</div>
+                <div class="flow-title">${esc(b.title || '(Untitled)')}</div>
+                <div class="flow-meta">${esc(b.structural_type || 'Unassigned')}${b.linked_pk ? ` → ${esc(b.linked_pk)}` : ''}</div>
+              </div>${i < blocks.length - 1 ? '<div class="flow-arrow">↓</div>' : ''}`
+            )
+            .join('')}</div>`
+        : '<p class="muted">Add Logic Blocks on the left to build the control flow.</p>';
     }
-
-    blocks.forEach((b, index) => {
-      const typeClass = `type-${(b.structural_type || 'Unassigned').replace(/\s+/g, '')}`;
-      const selClass = b.pk === this.selectedBlockPK ? 'selected' : '';
-      const tmBadge = b.timeline_tag
-        ? `<span class="pk-badge cyan">${escapeHtml(this.db.getRecordLabel(b.timeline_tag))}</span>`
-        : '';
-      const syncBadge = b.linked_pk
-        ? `<span class="pk-badge green">Synced → ${escapeHtml(b.linked_pk)}</span>`
-        : `<span class="pk-badge amber">${escapeHtml(b.structural_type || 'Unassigned')}</span>`;
-
-      parts.push(`
-        <div class="flow-node ${typeClass} ${selClass}" data-flow-node="${b.pk}">
-          <div class="flow-node-header">
-            <div>
-              <span class="pk-badge">${b.pk}</span>
-              <span class="flow-node-title">${escapeHtml(b.title || 'Untitled Block')}</span>
-            </div>
-            <div style="display:flex; gap:5px; flex-wrap:wrap;">
-              ${tmBadge}
-              ${syncBadge}
-            </div>
-          </div>
-          <div class="flow-grid">
-            ${
-              b.trigger_input
-                ? `<div class="flow-cell"><span class="flow-cell-label lbl-input">Trigger / Input</span>${escapeHtml(
-                    b.trigger_input
-                  )}</div>`
-                : ''
-            }
-            ${
-              b.friction_constraint
-                ? `<div class="flow-cell"><span class="flow-cell-label lbl-friction">Friction / Rule Constraint</span>${escapeHtml(
-                    b.friction_constraint
-                  )}</div>`
-                : ''
-            }
-            ${
-              b.state_change
-                ? `<div class="flow-cell"><span class="flow-cell-label lbl-output">State Change / Output</span>${escapeHtml(
-                    b.state_change
-                  )}</div>`
-                : ''
-            }
-          </div>
-          <div class="flow-node-footer">
-            <span>Cast: ${(b.character_tags || []).length ? b.character_tags.join(', ') : 'Unassigned'}</span>
-            <span>Step ${index + 1} of ${blocks.length}</span>
-          </div>
-        </div>
-      `);
-
-      if (index < blocks.length - 1) {
-        parts.push(`
-          <div class="flow-connector">
-            <div class="flow-connector-line"></div>
-            <div class="flow-connector-arrow">▼</div>
-          </div>
-        `);
-      }
-    });
-
-    canvas.innerHTML = parts.join('');
-    canvas.querySelectorAll('[data-flow-node]').forEach((el) => {
-      el.addEventListener('click', () => {
-        this.selectedBlockPK = el.dataset.flowNode;
-        this.bpSubtab = 'blocks';
-        this.syncBpSubtabUI();
-        this.renderBlueprint();
-      });
-    });
   }
 
-  /* =========================================================
-     TAB 2: TREE & EDITOR
-     ========================================================= */
   renderTreeAndEditor() {
-    const treeEl = document.getElementById('tree-container');
-    const sections = [
-      { table: 'novel', title: 'Novel Root' },
-      { table: 'blocks', title: 'Blueprint Logic Blocks' },
-      { table: 'rules', title: 'Story Rules & Laws' },
-      { table: 'characters', title: 'Characters' },
-      { table: 'timeline', title: 'Independent Timeline' },
-      { table: 'acts', title: 'Acts' },
-      { table: 'chapters', title: 'Chapters' },
-      { table: 'scenes', title: 'Scenes' },
-      { table: 'scene_subs', title: 'Scene Subs' },
-      { table: 'beats', title: 'Beats' },
-      { table: 'layers', title: 'Clues & Layers' }
+    const treeContainer = document.getElementById('tree-container');
+    const editorContainer = document.getElementById('record-editor-container');
+    const contextInspector = document.getElementById('context-inspector');
+
+    const tablesToShow = [
+      'novel',
+      'characters',
+      'acts',
+      'chapters',
+      'scenes',
+      'scene_subs',
+      'beats',
+      'layers',
+      'timeline',
+      'rules',
+      'blocks'
     ];
 
-    const html = [];
-    for (const sec of sections) {
-      const entries = Object.entries(this.db.state[sec.table] || {});
-      html.push(`<div class="tree-group-header">${sec.title} (${entries.length})</div>`);
-      for (const [pk, rec] of entries) {
-        const isSelected = this.selectedTree.table === sec.table && this.selectedTree.pk === pk;
-        const label =
-          rec.title || rec.primary_alias_operational_name || rec.legal_name || '(Untitled)';
-        html.push(`
-          <div class="tree-node ${isSelected ? 'selected' : ''}" data-tree-table="${sec.table}" data-tree-pk="${pk}">
-            <span class="pk-badge">${pk}</span>
-            <span class="tree-node-label">${escapeHtml(label)}</span>
-          </div>
-        `);
+    if (!this.selectedTreePK || !this.db.getRecord(this.selectedTreeTable, this.selectedTreePK)) {
+      const scKeys = Object.keys(this.db.state.scenes || {});
+      if (scKeys.length) {
+        this.selectedTreeTable = 'scenes';
+        this.selectedTreePK = scKeys[0];
+      } else {
+        this.selectedTreeTable = 'novel';
+        this.selectedTreePK = Object.keys(this.db.state.novel || {})[0] || 'NOV_01';
       }
     }
 
-    treeEl.innerHTML = html.join('');
-    treeEl.querySelectorAll('[data-tree-pk]').forEach((el) => {
-      el.addEventListener('click', () => {
-        this.selectedTree = { table: el.dataset.treeTable, pk: el.dataset.treePk };
+    if (treeContainer) {
+      treeContainer.innerHTML = tablesToShow
+        .map((t) => {
+          const rows = Object.keys(this.db.state[t] || {});
+          const label = TABLE_CONFIG[t]?.label || t;
+          return `
+            <div class="tree-group">
+              <div class="tree-group-header">${esc(label)} (${rows.length})</div>
+              <div class="tree-group-items">
+                ${rows
+                  .map((pk) => {
+                    const active = t === this.selectedTreeTable && pk === this.selectedTreePK;
+                    return `<button type="button" class="tree-item ${active ? 'active' : ''}" data-tree-table="${esc(t)}" data-tree-pk="${esc(pk)}">${esc(this.db.getRecordLabel(pk))}</button>`;
+                  })
+                  .join('')}
+              </div>
+            </div>`;
+        })
+        .join('');
+
+      treeContainer.querySelectorAll('[data-tree-pk]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.selectedTreeTable = btn.dataset.treeTable;
+          this.selectedTreePK = btn.dataset.treePk;
+          this.renderTreeAndEditor();
+        });
+      });
+    }
+
+    const rec = this.selectedTreePK
+      ? this.db.getRecord(this.selectedTreeTable, this.selectedTreePK)
+      : null;
+
+    if (editorContainer) {
+      if (!rec) {
+        editorContainer.innerHTML = '<p class="muted">Select a record from the hierarchy tree.</p>';
+      } else if (this.selectedTreeTable === 'scenes') {
+        const stages = Object.keys(SIGNAL_TO_SOURCE_CONFIG.stageRules);
+        const checkpoints = SIGNAL_TO_SOURCE_CONFIG.climbCheckpoints;
+        const charEntries = Object.entries(this.db.state.characters || {});
+        const gates = rec.gates || {};
+
+        editorContainer.innerHTML = `
+          <div class="editor-header">
+            <h3>${esc(this.selectedTreePK)} — Scene Card (Level 4)</h3>
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-save-tree-rec">Save Scene</button>
+              <button type="button" class="btn btn-accent btn-sm" id="btn-compile-sc-packet">Compile AI Packet</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-export-sc-card">Download Card .md</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-delete-tree-rec">Delete</button>
+            </div>
+          </div>
+          <div class="form-grid" id="tree-editor-form">
+            <label>Title <input type="text" data-f="title" value="${esc(rec.title)}" /></label>
+            <label>Stage
+              <select data-f="stage">
+                ${stages.map((s) => `<option value="${esc(s)}" ${rec.stage === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+              </select>
+            </label>
+            <label>Climb Checkpoint
+              <select data-f="climb_checkpoint">
+                ${checkpoints.map((c) => `<option value="${esc(c)}" ${rec.climb_checkpoint === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+              </select>
+            </label>
+            <label>Story Clock <input type="text" data-f="story_clock" value="${esc(rec.story_clock)}" placeholder="Day 1 | 07:42 AM" /></label>
+            <label>Location <input type="text" data-f="location" value="${esc(rec.location)}" /></label>
+            <label>POV Character
+              <select data-f="pov_character_tag">
+                <option value="">(None)</option>
+                ${charEntries.map(([pk, c]) => `<option value="${esc(pk)}" ${rec.pov_character_tag === pk ? 'selected' : ''}>${esc(pk)}: ${esc(c.primary_alias_operational_name || c.legal_name || '')}</option>`).join('')}
+              </select>
+            </label>
+            <label>Active Character Tags (CSV) <input type="text" data-f="character_tags" data-k="csv" value="${esc((rec.character_tags || []).join(', '))}" /></label>
+            <label>Syntactic Register <input type="text" data-f="syntactic_register" value="${esc(rec.syntactic_register)}" /></label>
+            <label>The Claim (Subjective / Cover) <textarea data-f="claim_subjective">${esc(rec.claim_subjective)}</textarea></label>
+            <label>The Displacement (Objective / Telemetry) <textarea data-f="displacement_objective">${esc(rec.displacement_objective)}</textarea></label>
+            <label>Allowed POV Knowledge (one per line) <textarea data-f="allowed_pov_knowledge" data-k="lines">${esc(arrayToLines(rec.allowed_pov_knowledge))}</textarea></label>
+            <label>Forbidden Leaks (one per line) <textarea data-f="forbidden_leaks" data-k="lines">${esc(arrayToLines(rec.forbidden_leaks))}</textarea></label>
+          </div>
+          <div class="gate-row">
+            <label><input type="checkbox" data-gate="echo_test" ${gates.echo_test ? 'checked' : ''} /> Echo Test</label>
+            <label><input type="checkbox" data-gate="action_only_test" ${gates.action_only_test ? 'checked' : ''} /> Action-Only Test</label>
+            <label><input type="checkbox" data-gate="altitude_test" ${gates.altitude_test ? 'checked' : ''} /> Altitude Test</label>
+            <label><input type="checkbox" data-gate="speculation_boundary" ${gates.speculation_boundary ? 'checked' : ''} /> Speculation Boundary</label>
+          </div>
+        `;
+      } else if (this.selectedTreeTable === 'characters') {
+        editorContainer.innerHTML = `
+          <div class="editor-header">
+            <h3>${esc(this.selectedTreePK)} — Character Dossier</h3>
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-save-tree-rec">Save Character</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-delete-tree-rec">Delete</button>
+            </div>
+          </div>
+          <div class="form-grid" id="tree-editor-form">
+            <label>Primary Alias / Operational Name <input type="text" data-f="primary_alias_operational_name" value="${esc(rec.primary_alias_operational_name)}" /></label>
+            <label>Legal Name (Auto-firewalled pre-Summit) <input type="text" data-f="legal_name" value="${esc(rec.legal_name)}" /></label>
+            <label>Role / Archetype <input type="text" data-f="role_archetype" value="${esc(rec.role_archetype)}" /></label>
+            <label>Public Occupation / Cover <input type="text" data-f="public_occupation_cover_identity" value="${esc(rec.public_occupation_cover_identity)}" /></label>
+            <label>True Affiliation / Faction <input type="text" data-f="true_affiliation_faction" value="${esc(rec.true_affiliation_faction)}" /></label>
+            <label>Emotional Stance <input type="text" data-f="emotional_stance" value="${esc(rec.emotional_stance)}" /></label>
+            <label>Active Tells (one per line) <textarea data-f="active_tells" data-k="lines">${esc(arrayToLines(rec.active_tells))}</textarea></label>
+            <label>Distinguishing Marks / Scars / Tells <textarea data-f="distinguishing_marks_scars_tells">${esc(rec.distinguishing_marks_scars_tells)}</textarea></label>
+            <label>Back Story <textarea data-f="back_story">${esc(rec.back_story)}</textarea></label>
+            <label>Notes <textarea data-f="notes">${esc(rec.notes)}</textarea></label>
+          </div>
+        `;
+      } else {
+        const fields = Object.keys(rec).filter((k) => k !== 'timestamp' && k !== 'gates');
+        editorContainer.innerHTML = `
+          <div class="editor-header">
+            <h3>${esc(this.selectedTreePK)} — ${esc(TABLE_CONFIG[this.selectedTreeTable]?.label || this.selectedTreeTable)}</h3>
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-save-tree-rec">Save Record</button>
+              ${this.selectedTreeTable !== 'novel' ? '<button type="button" class="btn btn-secondary btn-sm" id="btn-delete-tree-rec">Delete</button>' : ''}
+            </div>
+          </div>
+          <div class="form-grid" id="tree-editor-form">
+            ${fields
+              .map((key) => {
+                const val = rec[key];
+                if (Array.isArray(val)) {
+                  return `<label>${esc(key)} (one per line)<textarea data-f="${esc(key)}" data-k="lines">${esc(arrayToLines(val))}</textarea></label>`;
+                }
+                const str = String(val ?? '');
+                if (str.length > 75 || key.includes('detail') || key.includes('notes')) {
+                  return `<label>${esc(key)}<textarea data-f="${esc(key)}">${esc(str)}</textarea></label>`;
+                }
+                return `<label>${esc(key)}<input type="text" data-f="${esc(key)}" value="${esc(str)}" /></label>`;
+              })
+              .join('')}
+          </div>
+        `;
+      }
+
+      document.getElementById('btn-save-tree-rec')?.addEventListener('click', () => {
+        const formEl = document.getElementById('tree-editor-form');
+        const patch = {};
+        formEl?.querySelectorAll('[data-f]').forEach((el) => {
+          const f = el.dataset.f;
+          const k = el.dataset.k;
+          if (k === 'lines') patch[f] = linesToArray(el.value);
+          else if (k === 'csv') {
+            patch[f] = String(el.value || '')
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean);
+          } else patch[f] = el.value;
+        });
+
+        const gateEls = editorContainer.querySelectorAll('[data-gate]');
+        if (gateEls.length) {
+          patch.gates = { ...(rec.gates || {}) };
+          gateEls.forEach((g) => {
+            patch.gates[g.dataset.gate] = Boolean(g.checked);
+          });
+        }
+
+        this.db.updateRecord(this.selectedTreeTable, this.selectedTreePK, patch);
+        this.setStatus(`Saved ${this.selectedTreePK}.`);
+        this.renderAll();
+      });
+
+      document.getElementById('btn-compile-sc-packet')?.addEventListener('click', () => {
+        this.aiPacketScenePK = this.selectedTreePK;
+        this.aiPacketPreview = compileSceneAIPacket(this.db, this.selectedTreePK);
+        this._copyToClipboard(this.aiPacketPreview, `Compiled & copied AI packet for ${this.selectedTreePK}.`);
         this.renderTreeAndEditor();
       });
-    });
 
-    this.renderRecordForm();
-    this.renderContextInspector();
-  }
+      document.getElementById('btn-export-sc-card')?.addEventListener('click', () => {
+        const md = renderSceneCardMarkdown(this.db, this.selectedTreePK);
+        downloadTextFile(`${this.selectedTreePK}-scene-card.md`, md);
+        this.setStatus(`Downloaded ${this.selectedTreePK}-scene-card.md.`);
+      });
 
-  renderRecordForm() {
-    const container = document.getElementById('record-editor-container');
-    const { table, pk } = this.selectedTree;
-    const rec = this.db.getRecord(table, pk);
-
-    if (!rec) {
-      container.innerHTML = `<p style="color:var(--text-muted);">Select a record from the hierarchy tree on the left.</p>`;
-      return;
+      document.getElementById('btn-delete-tree-rec')?.addEventListener('click', () => {
+        const deleted = this.selectedTreePK;
+        if (this.db.deleteRecord(this.selectedTreeTable, deleted)) {
+          this.selectedTreePK = '';
+          this.setStatus(`Deleted ${deleted}.`);
+          this.renderAll();
+        }
+      });
     }
 
-    const fields = this.getFieldsForTable(table);
-    const formFieldsHtml = fields
-      .map((f) => {
-        const val = rec[f.key] ?? '';
-        const spanClass = f.full ? 'full-width' : '';
+    if (contextInspector) {
+      const rel = this.selectedTreePK
+        ? this.db.getRelationalContext(this.selectedTreeTable, this.selectedTreePK)
+        : null;
+      const packetText =
+        this.selectedTreeTable === 'scenes' && this.selectedTreePK
+          ? compileSceneAIPacket(this.db, this.selectedTreePK)
+          : this.aiPacketPreview;
 
-        if (f.type === 'textarea') {
-          return `
-            <div class="form-group ${spanClass}">
-              <label>${escapeHtml(f.label)}</label>
-              <textarea class="${f.tall ? 'tall' : ''}" data-field="${f.key}">${escapeHtml(val)}</textarea>
-            </div>
-          `;
-        }
-
-        if (f.type === 'select') {
-          const opts = f.options
-            .map(
-              (o) =>
-                `<option value="${escapeHtml(o.value)}" ${val === o.value ? 'selected' : ''}>${escapeHtml(
-                  o.label
-                )}</option>`
-            )
-            .join('');
-          return `
-            <div class="form-group ${spanClass}">
-              <label>${escapeHtml(f.label)}</label>
-              <select data-field="${f.key}">${opts}</select>
-            </div>
-          `;
-        }
-
-        if (f.type === 'char_multi') {
-          const chars = Object.entries(this.db.state.characters || {});
-          const arr = Array.isArray(val) ? val : [];
-          return `
-            <div class="form-group ${spanClass}">
-              <label>${escapeHtml(f.label)}</label>
-              <div class="checkbox-pill-grid">
-                ${
-                  chars.length
-                    ? chars
-                        .map(([cPK, cRec]) => {
-                          const checked = arr.includes(cPK) ? 'checked' : '';
-                          const cName = cRec.primary_alias_operational_name || cRec.legal_name || cPK;
-                          return `<label class="checkbox-pill"><input type="checkbox" data-multi-field="${f.key}" value="${cPK}" ${checked} /> ${escapeHtml(
-                            `${cPK} (${cName.split('(')[0].trim()})`
-                          )}</label>`;
-                        })
-                        .join('')
-                    : '<span style="color:var(--text-dim); font-size:12px;">No characters available.</span>'
-                }
-              </div>
-            </div>
-          `;
-        }
-
-        return `
-          <div class="form-group ${spanClass}">
-            <label>${escapeHtml(f.label)}</label>
-            <input type="${f.type || 'text'}" data-field="${f.key}" value="${escapeHtml(val)}" />
-          </div>
-        `;
-      })
-      .join('');
-
-    container.innerHTML = `
-      <div class="form-header">
-        <div>
-          <span class="pk-badge">${pk}</span>
-          <strong style="margin-left:6px; font-size:16px;">${TABLE_CONFIG[table].label}</strong>
+      contextInspector.innerHTML = `
+        <div class="ctx-block">
+          <strong>Rules (${rel?.activeRules?.length || 0})</strong>
+          <ul>${(rel?.activeRules || []).map((r) => `<li>${esc(r.pk)}: ${esc(r.title)}</li>`).join('') || '<li>None</li>'}</ul>
+        </div>
+        <div class="ctx-block">
+          <strong>Incoming Links (${rel?.incomingChildren?.length || 0})</strong>
+          <ul>${(rel?.incomingChildren || []).map((c) => `<li>${esc(c.pk)} (${esc(c.table)}): ${esc(c.title)}</li>`).join('') || '<li>None</li>'}</ul>
         </div>
         ${
-          table !== 'novel'
-            ? `<button id="btn-delete-record" class="btn btn-danger btn-sm">Delete ${pk}</button>`
+          packetText
+            ? `<div class="ctx-block">
+                 <strong>Tier 3 AI Packet Preview</strong>
+                 <pre class="code-preview">${esc(packetText)}</pre>
+               </div>`
             : ''
         }
-      </div>
-      <div class="form-grid">
-        ${formFieldsHtml}
-      </div>
-    `;
-
-    container.querySelectorAll('[data-field]').forEach((el) => {
-      const eventName = el.tagName === 'SELECT' ? 'change' : 'input';
-      el.addEventListener(eventName, () => {
-        const key = el.dataset.field;
-        const nextVal = el.type === 'number' ? Number(el.value) : el.value;
-        this.db.updateRecord(table, pk, { [key]: nextVal });
-        this.refreshHeaderBadges();
-        if (key === 'title' || key === 'primary_alias_operational_name') {
-          this.renderTreeAndEditor();
-        }
-      });
-    });
-
-    container.querySelectorAll('[data-multi-field]').forEach((cb) => {
-      cb.addEventListener('change', () => {
-        const key = cb.dataset.multiField;
-        const selected = Array.from(
-          container.querySelectorAll(`[data-multi-field="${key}"]:checked`)
-        ).map((x) => x.value);
-        this.db.updateRecord(table, pk, { [key]: selected });
-        this.refreshHeaderBadges();
-      });
-    });
-
-    document.getElementById('btn-delete-record')?.addEventListener('click', () => {
-      if (confirm(`Delete ${pk}?`)) {
-        this.db.deleteRecord(table, pk);
-        const novelPK = Object.keys(this.db.state.novel)[0] || 'NOV_01';
-        this.selectedTree = { table: 'novel', pk: novelPK };
-        this.renderAll();
-      }
-    });
-  }
-
-  getTargetOptions(tables) {
-    const opts = [{ value: '', label: '(None / Independent)' }];
-    for (const t of tables) {
-      for (const pk of Object.keys(this.db.state[t] || {})) {
-        opts.push({ value: pk, label: this.db.getRecordLabel(pk) });
-      }
-    }
-    return opts;
-  }
-
-  getFieldsForTable(table) {
-    switch (table) {
-      case 'novel':
-        return [
-          { key: 'title', label: 'Novel Title', full: true },
-          { key: 'description_detail', label: 'Novel Summary / North Star (In-World Premise)', type: 'textarea', tall: true, full: true },
-          { key: 'notes', label: 'Author Notes (Meta)', type: 'textarea', full: true }
-        ];
-      case 'characters':
-        return [
-          { key: 'primary_alias_operational_name', label: 'Primary Alias / Operational Name', full: true },
-          { key: 'legal_name', label: 'Legal Name', full: true },
-          { key: 'callsigns_handles', label: 'Callsigns / Handles', full: true },
-          { key: 'role_archetype', label: 'Role / Archetype', type: 'textarea', full: true },
-          { key: 'public_occupation_cover_identity', label: 'Public Occupation / Cover Identity', type: 'textarea', full: true },
-          { key: 'true_affiliation_faction', label: 'True Affiliation / Faction', type: 'textarea', full: true },
-          { key: 'age_dob', label: 'Age / DOB' },
-          { key: 'heritage_ethnicity', label: 'Heritage / Ethnicity' },
-          { key: 'skin_tone', label: 'Skin Tone' },
-          { key: 'hair', label: 'Hair' },
-          { key: 'eyes', label: 'Eyes' },
-          { key: 'build_height', label: 'Build & Height' },
-          { key: 'education_credentials', label: 'Education & Credentials', type: 'textarea', full: true },
-          { key: 'back_story', label: 'Back Story', type: 'textarea', tall: true, full: true },
-          { key: 'default_facial_expression_demeanor', label: 'Default Facial Expression / Demeanor', type: 'textarea', full: true },
-          { key: 'distinguishing_marks_scars_tells', label: 'Distinguishing Marks / Scars / Tells', type: 'textarea', full: true },
-          { key: 'wardrobe_public_cover', label: 'Wardrobe — Public Cover', type: 'textarea', full: true },
-          { key: 'wardrobe_operational_tactical', label: 'Wardrobe — Operational / Tactical', type: 'textarea', full: true },
-          { key: 'notes', label: 'Author Notes (Meta)', type: 'textarea', full: true }
-        ];
-      case 'acts':
-        return [
-          { key: 'title', label: 'Act Title' },
-          { key: 'target', label: 'Parent Novel', type: 'select', options: this.getTargetOptions(['novel']) },
-          { key: 'description_detail', label: 'In-World Act Arc (Description)', type: 'textarea', tall: true, full: true },
-          { key: 'notes', label: 'Author Notes', type: 'textarea', full: true }
-        ];
-      case 'chapters':
-        return [
-          { key: 'title', label: 'Chapter Title' },
-          { key: 'target', label: 'Parent Act', type: 'select', options: this.getTargetOptions(['acts']) },
-          { key: 'description_detail', label: 'In-World Chapter Summary', type: 'textarea', tall: true, full: true },
-          { key: 'notes', label: 'Author Notes', type: 'textarea', full: true }
-        ];
-      case 'scenes':
-        return [
-          { key: 'title', label: 'Scene Title' },
-          { key: 'target', label: 'Parent Chapter', type: 'select', options: this.getTargetOptions(['chapters']) },
-          { key: 'scene_number', label: 'Scene Number', type: 'number' },
-          { key: 'timeline_tag', label: 'Timeline Slot (TM_)', type: 'select', options: this.getTargetOptions(['timeline']) },
-          { key: 'character_tags', label: 'Characters Present', type: 'char_multi', full: true },
-          { key: 'description_detail', label: 'In-World Scene Action (Description)', type: 'textarea', tall: true, full: true },
-          { key: 'notes', label: 'Author Notes', type: 'textarea', full: true }
-        ];
-      case 'scene_subs':
-        return [
-          { key: 'title', label: 'Scene Sub Title' },
-          { key: 'target', label: 'Parent Scene', type: 'select', options: this.getTargetOptions(['scenes']) },
-          { key: 'timeline_tag', label: 'Timeline Slot (TM_)', type: 'select', options: this.getTargetOptions(['timeline']), full: true },
-          { key: 'description_detail', label: 'Description', type: 'textarea', full: true },
-          { key: 'notes', label: 'Author Notes', type: 'textarea', full: true }
-        ];
-      case 'beats':
-        return [
-          { key: 'title', label: 'Beat Title' },
-          { key: 'target', label: 'Parent Scene', type: 'select', options: this.getTargetOptions(['scenes', 'scene_subs']) },
-          { key: 'sort_index', label: 'Beat Order', type: 'number' },
-          { key: 'timeline_tag', label: 'Timeline Slot (TM_)', type: 'select', options: this.getTargetOptions(['timeline']) },
-          { key: 'description_detail', label: 'Beat Action (Description)', type: 'textarea', full: true },
-          { key: 'notes', label: 'Author Notes', type: 'textarea', full: true }
-        ];
-      case 'layers':
-        return [
-          { key: 'title', label: 'Clue / Layer Title' },
-          { key: 'target', label: 'Parent Scene', type: 'select', options: this.getTargetOptions(['scenes']) },
-          {
-            key: 'layer_type',
-            label: 'Layer Type',
-            type: 'select',
-            options: ['Crumb', 'Clue', 'Red Herring', 'Foreshadowing', 'Payoff'].map((v) => ({ value: v, label: v }))
-          },
-          { key: 'beat_tag', label: 'Linked Beat (Optional)', type: 'select', options: this.getTargetOptions(['beats']) },
-          { key: 'sort_index', label: 'Sequence Order', type: 'number' },
-          { key: 'timeline_tag', label: 'Timeline Slot (TM_)', type: 'select', options: this.getTargetOptions(['timeline']) },
-          { key: 'character_tags_aware', label: 'Characters Aware of This Clue', type: 'char_multi', full: true },
-          { key: 'description_detail', label: 'In-World Mechanic (Description)', type: 'textarea', full: true },
-          { key: 'notes', label: 'Author Notes', type: 'textarea', full: true }
-        ];
-      case 'timeline':
-        return [
-          { key: 'title', label: 'Timeline Anchor Title' },
-          { key: 'sort_index', label: 'Chronological Sort Index', type: 'number' },
-          { key: 'timeline_position', label: 'Date / Era / Timestamp' },
-          { key: 'target', label: 'Optional Scope Target (Leave Independent for Global)', type: 'select', options: this.getTargetOptions(['novel', 'acts', 'chapters', 'scenes']) },
-          { key: 'description_detail', label: 'In-World Event Summary', type: 'textarea', tall: true, full: true },
-          { key: 'notes', label: 'Author Notes', type: 'textarea', full: true }
-        ];
-      case 'rules':
-        return [
-          { key: 'title', label: 'Rule / Law Title' },
-          { key: 'target', label: 'Scope Target', type: 'select', options: this.getTargetOptions(['novel', 'acts', 'chapters', 'scenes', 'characters']) },
-          {
-            key: 'category',
-            label: 'Category',
-            type: 'select',
-            options: ['Structural', 'Character/Cover', 'Operational', 'World/Tech', 'Continuity'].map((v) => ({
-              value: v,
-              label: v
-            }))
-          },
-          { key: 'description_detail', label: 'Rule Specification (In-World Law)', type: 'textarea', tall: true, full: true },
-          { key: 'notes', label: 'Author Notes', type: 'textarea', full: true }
-        ];
-      case 'blocks':
-        return [
-          { key: 'title', label: 'Logic Block Title' },
-          { key: 'sort_index', label: 'Flow Order', type: 'number' },
-          { key: 'timeline_tag', label: 'Timeline Slot (TM_)', type: 'select', options: this.getTargetOptions(['timeline']) },
-          {
-            key: 'structural_type',
-            label: 'Structural Type',
-            type: 'select',
-            options: ['Unassigned', 'Act', 'Chapter', 'Scene', 'Scene Sub', 'Beat'].map((v) => ({ value: v, label: v }))
-          },
-          { key: 'linked_pk', label: 'Linked Tree PK' },
-          { key: 'character_tags', label: 'Characters Involved', type: 'char_multi', full: true },
-          { key: 'trigger_input', label: 'Trigger (Input)', type: 'textarea', full: true },
-          { key: 'friction_constraint', label: 'Friction / Constraint', type: 'textarea', full: true },
-          { key: 'state_change', label: 'State Change (Output)', type: 'textarea', full: true },
-          { key: 'notes', label: 'Author Notes', type: 'textarea', full: true }
-        ];
-      default:
-        return [];
+      `;
     }
   }
 
-  renderContextInspector() {
-    const el = document.getElementById('context-inspector');
-    const { table, pk } = this.selectedTree;
-    const ctx = this.db.getRelationalContext(table, pk);
-    if (!ctx) {
-      el.innerHTML = '';
-      return;
-    }
-
-    const cards = [];
-
-    if (ctx.timelineSlot) {
-      cards.push(`
-        <div class="ctx-card">
-          <h4>Linked Timeline Anchor</h4>
-          <div class="ctx-item">
-            <span class="pk-badge cyan">${ctx.timelineSlot.pk}</span>
-            <strong>${escapeHtml(ctx.timelineSlot.record.title)}</strong>
-            <div style="color:var(--text-muted); margin-top:3px;">${escapeHtml(
-              ctx.timelineSlot.record.timeline_position || ''
-            )}</div>
-          </div>
-        </div>
-      `);
-    }
-
-    if (table === 'timeline') {
-      cards.push(`
-        <div class="ctx-card">
-          <h4>Events in This Time Slot (${ctx.timelineRefs.length})</h4>
+  renderTimelineTab() {
+    const container = document.getElementById('timeline-report-container');
+    if (!container) return;
+    const rows = this.db.getSortedTimeline();
+    container.innerHTML = `
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Title</th>
+            <th>Climb Checkpoint</th>
+            <th>Story Clock</th>
+            <th>Elapsed</th>
+            <th>Protagonist Track</th>
+            <th>Antagonist Track</th>
+          </tr>
+        </thead>
+        <tbody>
           ${
-            ctx.timelineRefs.length
-              ? ctx.timelineRefs
+            rows.length
+              ? rows
                   .map(
-                    (r) =>
-                      `<div class="ctx-item"><span class="pk-badge">${r.pk}</span> ${escapeHtml(r.title)}</div>`
+                    (r) => `
+                    <tr>
+                      <td><strong>${esc(r.pk)}</strong></td>
+                      <td>${esc(r.title || '')}</td>
+                      <td>${esc(r.climb_checkpoint || '')}</td>
+                      <td>${esc(r.story_clock || r.timeline_position || '')}</td>
+                      <td>${esc(r.elapsed_window || '')}</td>
+                      <td>${esc(r.protagonist_track || '')}</td>
+                      <td>${esc(r.antagonist_track || '')}</td>
+                    </tr>`
                   )
                   .join('')
-              : '<div class="ctx-item" style="color:var(--text-dim);">No blocks or scenes linked yet.</div>'
+              : '<tr><td colspan="7">No Timeline Slots defined yet.</td></tr>'
           }
-        </div>
-      `);
-    }
-
-    cards.push(`
-      <div class="ctx-card">
-        <h4>Active Rules &amp; Laws (${ctx.activeRules.length})</h4>
-        ${
-          ctx.activeRules.length
-            ? ctx.activeRules
-                .map(
-                  (r) => `
-                  <div class="ctx-item">
-                    <span class="pk-badge purple">${r.pk}</span> <strong>${escapeHtml(r.title)}</strong>
-                    <div style="color:var(--text-muted); margin-top:3px;">${escapeHtml(r.description_detail)}</div>
-                  </div>`
-                )
-                .join('')
-            : '<div class="ctx-item" style="color:var(--text-dim);">No scoped rules defined.</div>'
-        }
-      </div>
-    `);
-
-    cards.push(`
-      <div class="ctx-card">
-        <h4>Child &amp; Incoming Links (${ctx.incomingChildren.length})</h4>
-        ${
-          ctx.incomingChildren.length
-            ? ctx.incomingChildren
-                .map(
-                  (c) =>
-                    `<div class="ctx-item"><span class="pk-badge green">${c.pk}</span> ${escapeHtml(c.title)}</div>`
-                )
-                .join('')
-            : '<div class="ctx-item" style="color:var(--text-dim);">No child records attached.</div>'
-        }
-      </div>
-    `);
-
-    el.innerHTML = cards.join('');
-  }
-
-  /* =========================================================
-     TAB 3, 4, 5: REPORTS
-     ========================================================= */
-  renderTimelineReport() {
-    const container = document.getElementById('timeline-report-container');
-    const timelines = this.db.getSortedTimeline();
-
-    if (!timelines.length) {
-      container.innerHTML = `<div class="helper-banner">No Timeline Slots (<code>TM_</code>) created yet. Add independent timeline anchors here or inside the <strong>Blueprint / Flow</strong> tab.</div>`;
-      return;
-    }
-
-    const rows = timelines
-      .map((tm) => {
-        const refs = this.db.getTimelineReferences(tm.pk);
-        return `
-          <tr>
-            <td><span class="pk-badge cyan">${tm.pk}</span></td>
-            <td>${escapeHtml(tm.timeline_position || `Sort #${tm.sort_index}`)}</td>
-            <td><strong>${escapeHtml(tm.title)}</strong><div style="color:var(--text-muted); margin-top:4px;">${escapeHtml(
-          tm.description_detail || ''
-        )}</div></td>
-            <td>${
-              refs.length
-                ? refs.map((r) => `<span class="pk-badge" style="margin:2px;">${r.pk}: ${escapeHtml(r.title)}</span>`).join('')
-                : '<span style="color:var(--text-dim);">Unlinked</span>'
-            }</td>
-            <td style="color:var(--text-muted);">${escapeHtml(tm.notes || '')}</td>
-          </tr>
-        `;
-      })
-      .join('');
-
-    container.innerHTML = `
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>PK</th>
-            <th>Position / Era</th>
-            <th>Event &amp; Canon Summary</th>
-            <th>Referenced Instances (Blocks / Scenes / Beats)</th>
-            <th>Author Notes</th>
-          </tr>
-        </thead>
-        <tbody>${rows}</tbody>
+        </tbody>
       </table>
     `;
   }
 
-  renderLedgerReport() {
+  renderLedgerTab() {
     const container = document.getElementById('ledger-report-container');
-    const layers = Object.entries(this.db.state.layers || {});
-
-    if (!layers.length) {
-      container.innerHTML = `<div class="helper-banner">No Clues or Layers (<code>LYR_</code>) recorded yet.</div>`;
-      return;
-    }
-
-    const rows = layers
-      .map(([pk, lyr]) => {
-        const aware = (lyr.character_tags_aware || [])
-          .map((c) => `<span class="pk-badge green">${escapeHtml(c)}</span>`)
-          .join(' ');
-        return `
-          <tr>
-            <td><span class="pk-badge">${pk}</span></td>
-            <td><span class="pk-badge amber">${escapeHtml(lyr.layer_type || 'Clue')}</span></td>
-            <td><strong>${escapeHtml(lyr.title)}</strong><div style="color:var(--text-muted); margin-top:4px;">${escapeHtml(
-          lyr.description_detail || ''
-        )}</div></td>
-            <td>${escapeHtml(lyr.target || '')} ${lyr.beat_tag ? `(${escapeHtml(lyr.beat_tag)})` : ''}</td>
-            <td>${aware || '<span style="color:var(--text-dim);">None</span>'}</td>
-          </tr>
-        `;
-      })
-      .join('');
-
+    if (!container) return;
+    const entries = Object.entries(this.db.state.layers || {});
     container.innerHTML = `
       <table class="data-table">
         <thead>
           <tr>
-            <th>PK</th>
-            <th>Type</th>
-            <th>Clue / Layer &amp; Mechanic</th>
-            <th>Scene / Beat</th>
-            <th>Aware Characters</th>
+            <th>ID</th>
+            <th>Title</th>
+            <th>Target</th>
+            <th>Loop</th>
+            <th>Domain</th>
+            <th>Scope</th>
+            <th>Displacement (Objective)</th>
+            <th>Claim (Surface)</th>
           </tr>
         </thead>
-        <tbody>${rows}</tbody>
+        <tbody>
+          ${
+            entries.length
+              ? entries
+                  .map(
+                    ([pk, l]) => `
+                    <tr>
+                      <td><strong>${esc(pk)}</strong></td>
+                      <td>${esc(l.title || '')}</td>
+                      <td>${esc(l.target || '')}</td>
+                      <td>${esc(l.loop_id || '')}</td>
+                      <td>${esc(l.domain || '')}</td>
+                      <td>${esc(l.visibility_scope || '')}</td>
+                      <td>${esc(l.raw_displacement || l.description_detail || '')}</td>
+                      <td>${esc(l.surface_claim || '')}</td>
+                    </tr>`
+                  )
+                  .join('')
+              : '<tr><td colspan="8">No Clues / Layers recorded yet.</td></tr>'
+          }
+        </tbody>
       </table>
     `;
   }
 
-  renderAuditReport() {
+  renderAuditTab() {
     const container = document.getElementById('audit-report-container');
+    if (!container) return;
     const issues = this.db.auditIntegrity();
     const rules = Object.entries(this.db.state.rules || {});
 
-    const banner = issues.length
-      ? issues
-          .map(
-            (i) =>
-              `<div class="audit-warn"><strong>[${i.severity.toUpperCase()}] ${escapeHtml(i.pk)}:</strong> ${escapeHtml(
-                i.message
-              )}</div>`
-          )
-          .join('')
-      : `<div class="audit-ok"><strong>Relational Integrity Passed:</strong> Zero broken foreign keys or orphaned references detected.</div>`;
+    container.innerHTML = `
+      <div class="audit-section">
+        <h3>Integrity &amp; Firewall Audit (${issues.length})</h3>
+        ${
+          issues.length
+            ? issues
+                .map(
+                  (iss) =>
+                    `<div class="audit-issue audit-${esc(iss.severity)}"><strong>[${esc(iss.severity.toUpperCase())}] ${esc(iss.pk)}:</strong> ${esc(iss.message)}</div>`
+                )
+                .join('')
+            : '<p class="muted">No relational or firewall issues found.</p>'
+        }
+      </div>
+      <div class="audit-section">
+        <h3>Story Rules &amp; Laws (${rules.length})</h3>
+        <ul>
+          ${
+            rules.length
+              ? rules.map(([pk, r]) => `<li><strong>${esc(pk)}</strong> (${esc(r.category || '')}): ${esc(r.title || '')} — ${esc(r.description_detail || '')}</li>`).join('')
+              : '<li>No rules defined yet.</li>'
+          }
+        </ul>
+      </div>
+    `;
+  }
 
-    const rulesTable = rules.length
-      ? `
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>PK</th>
-              <th>Category</th>
-              <th>Rule / Law Specification</th>
-              <th>Scope Target</th>
-              <th>Notes</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rules
-              .map(
-                ([pk, r]) => `
-                <tr>
-                  <td><span class="pk-badge purple">${pk}</span></td>
-                  <td>${escapeHtml(r.category || 'General')}</td>
-                  <td><strong>${escapeHtml(r.title)}</strong><div style="color:var(--text-muted); margin-top:4px;">${escapeHtml(
-                  r.description_detail || ''
-                )}</div></td>
-                  <td><span class="pk-badge">${escapeHtml(r.target || 'Global')}</span></td>
-                  <td style="color:var(--text-muted);">${escapeHtml(r.notes || '')}</td>
-                </tr>`
-              )
-              .join('')}
-          </tbody>
-        </table>
-      `
-      : `<div class="helper-banner">No Story Rules (<code>RL_</code>) defined yet.</div>`;
+  renderManuscriptPreview() {
+    const ta = document.getElementById('manuscript-textarea');
+    const preview = document.getElementById('manuscript-preview');
+    if (!ta || !preview) return;
 
-    container.innerHTML = `${banner}<h3 style="margin:18px 0 10px 0;">Active Rules &amp; Constraints</h3>${rulesTable}`;
+    const raw = ta.value || '';
+    const lines = raw.split(/\r?\n/);
+    const directives = [];
+    const proseLines = [];
+
+    for (const line of lines) {
+      if (/^(@\w+:|%synopsis:)/i.test(line.trim())) {
+        directives.push(line.trim());
+      } else {
+        proseLines.push(line);
+      }
+    }
+
+    const words = proseLines.join(' ').trim() ? proseLines.join(' ').trim().split(/\s+/).length : 0;
+    preview.innerHTML = `
+      <div class="ms-meta"><strong>Word Count:</strong> ${words} | <strong>Directives:</strong> ${directives.length}</div>
+      ${
+        directives.length
+          ? `<div class="ms-directives">${directives.map((d) => `<div class="dir-pill">${esc(d)}</div>`).join('')}</div>`
+          : ''
+      }
+      <div class="ms-prose">${proseLines
+        .map((p) => (p.trim() ? `<p>${esc(p)}</p>` : '<br/>'))
+        .join('')}</div>
+    `;
   }
 }
 
-window.addEventListener('DOMContentLoaded', () => {
-  window.storyUI = new StoryUI();
-});
+new StoryEngineApp();
