@@ -1,226 +1,226 @@
-export function escapeHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+import { SIGNAL_TO_SOURCE_CONFIG } from './db.js';
+
+function yamlStr(val) {
+  return JSON.stringify(val ?? '');
 }
 
-function sanitizeMermaidText(str) {
-  return String(str ?? '')
-    .replace(/"/g, "'")
-    .replace(/\r?\n/g, ' ')
-    .trim();
+function formatBulletList(items, fallback = '- (None)') {
+  if (!Array.isArray(items) || !items.length) return fallback;
+  return items.map((item) => `- ${item}`).join('\n');
 }
 
-export function generateMermaidFlowchart(db) {
-  const blocks = db.getSortedBlocks();
-  const timelines = db.getSortedTimeline();
+function getCharacterDisplayName(charRec, stage) {
+  if (!charRec) return '(Unknown Character)';
+  const stageRule =
+    SIGNAL_TO_SOURCE_CONFIG.stageRules[stage] ||
+    SIGNAL_TO_SOURCE_CONFIG.stageRules['1-Shoreline'];
+  const legal = (charRec.legal_name || '').trim();
+  const alias = (charRec.primary_alias_operational_name || '').trim();
+  const coverActive =
+    !stageRule.allowUnmaskedProfiles &&
+    Boolean(legal && alias && legal.toLowerCase() !== alias.toLowerCase());
 
-  if (!blocks.length && !timelines.length) {
-    return 'flowchart TD\n  EMPTY["No Logic Blocks or Timeline Slots defined yet."]';
+  if (coverActive) {
+    return `${alias} [Cover]`;
+  }
+  return legal || alias || '(Untitled Character)';
+}
+
+export function renderSceneCardMarkdown(db, scPK) {
+  const sc = db.getRecord('scenes', scPK);
+  if (!sc) {
+    throw new Error(`Scene ${scPK} not found in StoryDB.`);
   }
 
-  const lines = ['flowchart TD'];
+  const stage = sc.stage || '1-Shoreline';
+  const stageRule =
+    SIGNAL_TO_SOURCE_CONFIG.stageRules[stage] ||
+    SIGNAL_TO_SOURCE_CONFIG.stageRules['1-Shoreline'];
+  const tmSlot = sc.timeline_tag ? db.getRecord('timeline', sc.timeline_tag) : null;
 
-  if (timelines.length) {
-    lines.push('  subgraph TIMELINE["Independent Timeline Anchors"]');
-    for (const tm of timelines) {
-      const pos = tm.timeline_position ? ` (${sanitizeMermaidText(tm.timeline_position)})` : '';
-      const title = sanitizeMermaidText(tm.title || 'Timeline Slot');
-      lines.push(`    ${tm.pk}(["${tm.pk}${pos}: ${title}"])`);
-    }
-    lines.push('  end');
-    lines.push('');
+  const checkpoint =
+    sc.climb_checkpoint || tmSlot?.climb_checkpoint || stageRule.defaultCheckpoint;
+  const clock =
+    sc.story_clock || tmSlot?.story_clock || tmSlot?.timeline_position || '';
+
+  const entityPKs = Array.from(
+    new Set([sc.pov_character_tag, ...(sc.character_tags || [])].filter(Boolean))
+  );
+  const entityLabels = entityPKs.map((pk) => {
+    const rec = db.getRecord('characters', pk);
+    return rec ? `${pk} (${getCharacterDisplayName(rec, stage)})` : pk;
+  });
+
+  const cluePKs = Object.entries(db.state.layers || {})
+    .filter(([, lyr]) => lyr.target === scPK)
+    .map(([pk]) => pk);
+
+  const gates = sc.gates || {};
+  const proseDevices = Array.isArray(sc.prose_devices) ? sc.prose_devices : [];
+
+  return [
+    '---',
+    'level: 4',
+    'phase: Scene Outlining',
+    `scene_id: ${yamlStr(scPK)}`,
+    `climb_checkpoint: ${yamlStr(checkpoint)}`,
+    `stage: ${yamlStr(stage)}`,
+    `story_clock: ${yamlStr(clock)}`,
+    `pov: ${yamlStr(sc.pov_character_tag || '')}`,
+    `location: ${yamlStr(sc.location || '')}`,
+    `target_words: ${Number(sc.target_words) || 900}`,
+    `syntactic_register: ${yamlStr(sc.syntactic_register || stageRule.syntacticRegister)}`,
+    `altitude_vector: ${yamlStr(sc.altitude_vector || '')}`,
+    'gates:',
+    `  echo_test: ${Boolean(gates.echo_test)}`,
+    `  action_only_test: ${Boolean(gates.action_only_test)}`,
+    `  altitude_test: ${Boolean(gates.altitude_test)}`,
+    `  speculation_boundary: ${Boolean(gates.speculation_boundary)}`,
+    '---',
+    '',
+    `### [${scPK}] | ${stage} — ${checkpoint}`,
+    '',
+    '#### 1. Scene Metadata & Discovery Vector',
+    `- **Active Entities:** ${entityLabels.length ? entityLabels.join(', ') : '(None assigned)'}`,
+    `- **Clue IDs Surfaced:** ${cluePKs.length ? cluePKs.join(', ') : '(None linked)'}`,
+    '- **Discovery Loop Vector:**',
+    `  - *Question Entered With:* ${sc.discovery_q1 || ''}`,
+    `  - *Physical Discovery:* ${sc.discovery_d || ''}`,
+    `  - *Shift in Understanding:* ${sc.discovery_a || ''}`,
+    `  - *Larger Question Opened:* ${sc.discovery_q2 || ''}`,
+    '',
+    '#### 2. Dual-Channel Architecture',
+    '- **The Claim (Subjective Filter / Character Reality):**',
+    `  - ${sc.claim_subjective || ''}`,
+    '- **The Displacement (Objective Ground Truth / Reader Telemetry):**',
+    `  - ${sc.displacement_objective || ''}`,
+    '',
+    '#### 3. Prose Execution Plan & Firewall',
+    `- **Prose Devices Deployed:** ${proseDevices.length ? proseDevices.join(', ') : '(None specified)'}`,
+    '- **Allowed POV Knowledge:**',
+    formatBulletList(sc.allowed_pov_knowledge, '- (None specified)'),
+    '- **Forbidden Leaks:**',
+    formatBulletList(sc.forbidden_leaks, '- (Auto-enforced by stage/cover rules)'),
+    '',
+    '#### 4. Pre-Draft Gate Audit',
+    `- [${gates.action_only_test ? 'x' : ' '}] **Action-Only Test:** Physical verbs and concrete nouns carry the scene turn without internal monologue.`,
+    `- [${gates.speculation_boundary ? 'x' : ' '}] **Speculation Boundary:** Raw sensory telemetry is isolated from character inference.`,
+    `- [${gates.altitude_test ? 'x' : ' '}] **Altitude Test:** Scene pushes higher toward *Orbit* or deeper toward *Subsurface*.`,
+    `- [${gates.echo_test ? 'x' : ' '}] **Echo Test:** Corroborating clues originate from independent domains.`
+  ].join('\n');
+}
+
+export function renderFirstDraftMarkdown(db, scPK, draftBody = '') {
+  const sc = db.getRecord('scenes', scPK);
+  if (!sc) {
+    throw new Error(`Scene ${scPK} not found in StoryDB.`);
   }
 
-  for (const blk of blocks) {
-    const typeTag = blk.structural_type && blk.structural_type !== 'Unassigned'
-      ? ` [${blk.structural_type}${blk.linked_pk ? ' -> ' + blk.linked_pk : ''}]`
-      : '';
-    const header = `${blk.pk}${typeTag}: ${sanitizeMermaidText(blk.title || 'Logic Block')}`;
-    const trig = blk.trigger_input ? `<br/>IN: ${sanitizeMermaidText(blk.trigger_input)}` : '';
-    const fric = blk.friction_constraint ? `<br/>FRICTION: ${sanitizeMermaidText(blk.friction_constraint)}` : '';
-    const out = blk.state_change ? `<br/>OUT: ${sanitizeMermaidText(blk.state_change)}` : '';
-    lines.push(`  ${blk.pk}["${header}${trig}${fric}${out}"]`);
+  const stage = sc.stage || '1-Shoreline';
+  const stageRule =
+    SIGNAL_TO_SOURCE_CONFIG.stageRules[stage] ||
+    SIGNAL_TO_SOURCE_CONFIG.stageRules['1-Shoreline'];
+  const gates = sc.gates || {};
+  const trimmedDraft = (draftBody || '').trim();
+  const wordCount = trimmedDraft
+    ? trimmedDraft.split(/\s+/).filter(Boolean).length
+    : 0;
+
+  return [
+    '---',
+    'level: 5',
+    'phase: First Draft Execution',
+    `scene_id: ${yamlStr(scPK)}`,
+    `climb_checkpoint: ${yamlStr(sc.climb_checkpoint || stageRule.defaultCheckpoint)}`,
+    `stage: ${yamlStr(stage)}`,
+    `story_clock: ${yamlStr(sc.story_clock || '')}`,
+    `pov: ${yamlStr(sc.pov_character_tag || '')}`,
+    'draft_version: 1.0',
+    `word_count: ${wordCount}`,
+    'gates_passed:',
+    `  action_only_test: ${Boolean(gates.action_only_test)}`,
+    `  speculation_boundary: ${Boolean(gates.speculation_boundary)}`,
+    `  syntactic_register: ${Boolean(gates.altitude_test)}`,
+    `  dead_air_placement: ${Boolean(gates.echo_test)}`,
+    '---',
+    '',
+    `### [${scPK}] — First Draft Manuscript`,
+    '',
+    trimmedDraft || '[Begin prose draft here.]',
+    '',
+    '---',
+    '',
+    '#### Post-Draft Diagnostic Audit (Level 5 Quality Control)',
+    `- **Target Syntactic Register:** ${sc.syntactic_register || stageRule.syntacticRegister}`,
+    '- **Action-Only Strip Test:** [ ] PASS | [ ] REVISE',
+    '- **Syntactic Unmasking Calibration:** [ ] PASS | [ ] REVISE',
+    '- **Speculation Boundary Audit:** [ ] PASS | [ ] REVISE'
+  ].join('\n');
+}
+
+export function compileSceneAIPacket(db, scPK) {
+  if (typeof db.compileSceneAIPacket === 'function') {
+    return db.compileSceneAIPacket(scPK);
   }
+  throw new Error('StoryDB instance is missing compileSceneAIPacket(scPK).');
+}
 
-  lines.push('');
+export function renderTimelineSpineMarkdown(db) {
+  const novelEntry = Object.entries(db.state.novel || {})[0];
+  const title = novelEntry?.[1]?.title || 'Untitled Story';
+  const span = novelEntry?.[1]?.total_active_span || '';
+  const rows = db.getSortedTimeline();
 
-  // Link Timeline anchors to Blocks
-  for (const blk of blocks) {
-    if (blk.timeline_tag && db.state.timeline?.[blk.timeline_tag]) {
-      lines.push(`  ${blk.timeline_tag} -.-> ${blk.pk}`);
-    }
-  }
+  const lines = [
+    '---',
+    'level: 0',
+    'phase: Foundation Spine — Overarching Timeline ("The Climb")',
+    `project_title: ${yamlStr(title)}`,
+    'framework: "The Signal-to-Source Architecture"',
+    `version: ${yamlStr(db.state.schema_version || '2.1')}`,
+    `total_active_span: ${yamlStr(span)}`,
+    '---',
+    '',
+    `### Foundation Spine: Overarching Timeline — ${title}`,
+    '',
+    '| Slot ID | Climb Checkpoint | Story Clock | Elapsed Window | Protagonist Track | Antagonist Track | System Pulse |',
+    '| ------ | ------ | ------ | ------ | ------ | ------ | ------ |'
+  ];
 
-  // Sequential control-flow edges
-  for (let i = 0; i < blocks.length - 1; i++) {
-    lines.push(`  ${blocks[i].pk} --> ${blocks[i + 1].pk}`);
+  for (const slot of rows) {
+    lines.push(
+      `| **${slot.pk}** | ${slot.climb_checkpoint || ''} | ${slot.story_clock || slot.timeline_position || ''} | ${slot.elapsed_window || ''} | ${slot.protagonist_track || ''} | ${slot.antagonist_track || ''} | ${slot.system_pulse || ''} |`
+    );
   }
 
   return lines.join('\n');
 }
 
-export function generateBlueprintMarkdown(db) {
-  const novel = Object.values(db.state.novel)[0] || { title: 'Untitled Story', description_detail: '' };
-  const blocks = db.getSortedBlocks();
-  const timelines = db.getSortedTimeline();
+export function renderEvidenceMatrixMarkdown(db) {
+  const novelEntry = Object.entries(db.state.novel || {})[0];
+  const title = novelEntry?.[1]?.title || 'Untitled Story';
+  const layerEntries = Object.entries(db.state.layers || {});
 
-  const out = [
-    `# ${novel.title || 'Untitled Story'} — Control-Flow Blueprint`,
+  const lines = [
+    '---',
+    'level: 3',
+    'phase: Clue Engineering',
+    `project_title: ${yamlStr(title)}`,
+    'framework: "The Signal-to-Source Architecture"',
+    `version: ${yamlStr(db.state.schema_version || '2.1')}`,
+    '---',
     '',
-    novel.description_detail ? `> **North Star:** ${novel.description_detail}` : '',
+    `### Level 3: Evidence & Clue Matrix — ${title}`,
     '',
-    '## Visual Flow Diagram',
-    '```mermaid',
-    generateMermaidFlowchart(db),
-    '```',
-    ''
+    '| Clue ID | Target Scene | Loop ID | Domain | Visibility | Displacement (Objective) | Claim (Surface) |',
+    '| ------ | ------ | ------ | ------ | ------ | ------ | ------ |'
   ];
 
-  if (timelines.length) {
-    out.push('## Independent Timeline Slots (`TM_`)');
-    for (const tm of timelines) {
-      out.push(`* **${tm.pk}** ${tm.timeline_position ? `[${tm.timeline_position}] ` : ''}— **${tm.title}**`);
-      if (tm.description_detail) out.push(`  * ${tm.description_detail}`);
-    }
-    out.push('');
+  for (const [pk, lyr] of layerEntries) {
+    lines.push(
+      `| **${pk}** | ${lyr.target || ''} | ${lyr.loop_id || ''} | ${lyr.domain || ''} | ${lyr.visibility_scope || ''} | ${lyr.raw_displacement || lyr.description_detail || ''} | ${lyr.surface_claim || ''} |`
+    );
   }
 
-  out.push('## Logic Blocks (`BLK_`)');
-  for (const blk of blocks) {
-    const syncInfo = blk.linked_pk ? ` -> Synced: \`${blk.linked_pk}\`` : '';
-    out.push(`### ${blk.pk}: ${blk.title || 'Untitled Block'} (${blk.structural_type}${syncInfo})`);
-    if (blk.timeline_tag) out.push(`* **Timeline:** \`${blk.timeline_tag}\` (${db.getRecordLabel(blk.timeline_tag)})`);
-    if (blk.character_tags?.length) out.push(`* **Characters:** ${blk.character_tags.join(', ')}`);
-    if (blk.trigger_input) out.push(`* **Trigger (Input):** ${blk.trigger_input}`);
-    if (blk.friction_constraint) out.push(`* **Friction / Constraint:** ${blk.friction_constraint}`);
-    if (blk.state_change) out.push(`* **State Change (Output):** ${blk.state_change}`);
-    if (blk.notes) out.push(`* **Notes:** ${blk.notes}`);
-    out.push('');
-  }
-
-  return out.join('\n');
-}
-
-export function generateStoryBibleMarkdown(db) {
-  const novelEntry = Object.entries(db.state.novel)[0];
-  const novel = novelEntry ? novelEntry[1] : { title: 'Untitled Story', description_detail: '', notes: '' };
-
-  const out = [
-    `# ${novel.title || 'Untitled Story'} — Story Bible Export`,
-    '',
-    novel.description_detail ? `## Novel Summary / North Star\n${novel.description_detail}\n` : '',
-    novel.notes ? `*Author Notes:* ${novel.notes}\n` : ''
-  ];
-
-  // Rules
-  const rules = Object.entries(db.state.rules || {});
-  if (rules.length) {
-    out.push('## Story Rules & Laws');
-    for (const [pk, r] of rules) {
-      out.push(`* **${pk} — ${r.title}** (${r.category || 'General'} | Target: \`${r.target || 'Global'}\`)`);
-      if (r.description_detail) out.push(`  * ${r.description_detail}`);
-    }
-    out.push('');
-  }
-
-  // Characters
-  const chars = Object.entries(db.state.characters || {});
-  if (chars.length) {
-    out.push('## Characters');
-    for (const [pk, c] of chars) {
-      out.push(`### ${pk}: ${c.primary_alias_operational_name || c.legal_name || 'Unnamed'}`);
-      if (c.legal_name) out.push(`* **Legal Name:** ${c.legal_name}`);
-      if (c.role_archetype) out.push(`* **Role / Archetype:** ${c.role_archetype}`);
-      if (c.public_occupation_cover_identity) out.push(`* **Cover Identity:** ${c.public_occupation_cover_identity}`);
-      if (c.true_affiliation_faction) out.push(`* **True Affiliation:** ${c.true_affiliation_faction}`);
-      if (c.back_story) out.push(`\n${c.back_story}\n`);
-    }
-  }
-
-  // Timeline
-  const timelines = db.getSortedTimeline();
-  if (timelines.length) {
-    out.push('## Independent Timeline');
-    for (const tm of timelines) {
-      out.push(`* **${tm.pk}** ${tm.timeline_position ? `(${tm.timeline_position}) ` : ''}— **${tm.title}**: ${tm.description_detail || ''}`);
-    }
-    out.push('');
-  }
-
-  // Blueprint
-  if (Object.keys(db.state.blocks || {}).length) {
-    out.push(generateBlueprintMarkdown(db));
-  }
-
-  // Hierarchy
-  out.push('## Story Structure');
-  for (const [actPK, act] of Object.entries(db.state.acts || {})) {
-    out.push(`### ${actPK}: ${act.title}`);
-    if (act.description_detail) out.push(`${act.description_detail}\n`);
-
-    const chapters = Object.entries(db.state.chapters || {}).filter(([, c]) => c.target === actPK);
-    for (const [chpPK, chp] of chapters) {
-      out.push(`#### ${chpPK}: ${chp.title}`);
-      if (chp.description_detail) out.push(`${chp.description_detail}\n`);
-
-      const scenes = Object.entries(db.state.scenes || {}).filter(([, s]) => s.target === chpPK);
-      for (const [scPK, sc] of scenes) {
-        out.push(`* **${scPK}: ${sc.title}**`);
-        if (sc.description_detail) out.push(`  * ${sc.description_detail}`);
-      }
-      out.push('');
-    }
-  }
-
-  return out.join('\n');
-}
-
-export function renderManuscriptPreview(rawText, db) {
-  if (!rawText || !rawText.trim()) {
-    return '<p style="color: var(--text-dim);">Start typing Markdown prose or novelWriter directives on the left to see a live preview...</p>';
-  }
-
-  const lines = rawText.split(/\r?\n/);
-  const html = [];
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) {
-      html.push('<div style="height: 8px;"></div>');
-      continue;
-    }
-
-    if (trimmed.startsWith('### ')) {
-      html.push(`<h3>${escapeHtml(trimmed.slice(4))}</h3>`);
-    } else if (trimmed.startsWith('## ')) {
-      html.push(`<h2>${escapeHtml(trimmed.slice(3))}</h2>`);
-    } else if (trimmed.startsWith('# ')) {
-      html.push(`<h1>${escapeHtml(trimmed.slice(2))}</h1>`);
-    } else if (trimmed.startsWith('@')) {
-      const colonIdx = trimmed.indexOf(':');
-      if (colonIdx !== -1) {
-        const key = trimmed.slice(0, colonIdx + 1);
-        const valRaw = trimmed.slice(colonIdx + 1).trim();
-        const tokens = valRaw.split(',').map((t) => t.trim()).filter(Boolean);
-        const resolved = tokens.map((tok) => {
-          const found = db.findRecordByPK(tok);
-          return found ? `${tok} (${db.getRecordLabel(tok).split(': ').slice(1).join(': ')})` : tok;
-        });
-        html.push(
-          `<span class="ms-directive-pill"><strong>${escapeHtml(key)}</strong> ${escapeHtml(resolved.join(', '))}</span>`
-        );
-      } else {
-        html.push(`<span class="ms-directive-pill">${escapeHtml(trimmed)}</span>`);
-      }
-    } else if (trimmed.startsWith('%')) {
-      html.push(`<div class="ms-comment-block">${escapeHtml(trimmed)}</div>`);
-    } else {
-      html.push(`<p>${escapeHtml(line)}</p>`);
-    }
-  }
-
-  return html.join('\n');
+  return lines.join('\n');
 }

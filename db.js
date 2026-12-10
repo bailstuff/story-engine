@@ -20,6 +20,58 @@ export const STRUCTURAL_TO_TABLE = {
   Beat: 'beats'
 };
 
+export const SIGNAL_TO_SOURCE_CONFIG = {
+  climbCheckpoints: [
+    '1-Defining the Ascent',
+    '2-Starting the Ascent',
+    '3-Midway Base Camp',
+    '4-Getting to the Top',
+    '5-The Summit'
+  ],
+  clueDomains: [
+    'Physical/Field',
+    'System/Telemetry',
+    'Behavioral/Institutional'
+  ],
+  visibilityScopes: [
+    'objective_only',
+    'pov_known',
+    'reader_intercut'
+  ],
+  stageRules: {
+    '1-Shoreline': {
+      defaultCheckpoint: '2-Starting the Ascent',
+      povConstraint: 'Close single-POV filter only. No head-hopping; external data arrives via Epistolary Telemetry Intercuts.',
+      syntacticRegister: 'Long, unhurried cover cadence; bury subtle physical anomalies inside routine descriptions.',
+      allowUnmaskedProfiles: false
+    },
+    '2-Refraction': {
+      defaultCheckpoint: '2-Starting the Ascent',
+      povConstraint: 'Single-POV filter under mounting institutional friction; compliance logs contradict physical sense-data.',
+      syntacticRegister: 'Guarded dialogue; passive hedging strains as cover rationalizations fail.',
+      allowUnmaskedProfiles: false
+    },
+    '3-Orbit': {
+      defaultCheckpoint: '3-Midway Base Camp',
+      povConstraint: 'Perspective Triangulation unlocked (braided analytical and field POVs converge on The Why).',
+      syntacticRegister: 'Cover composure fractures; panoramic spatial sweeps and multi-node system geometry.',
+      allowUnmaskedProfiles: false
+    },
+    '4-Subsurface': {
+      defaultCheckpoint: '4-Getting to the Top',
+      povConstraint: 'Stripped high-velocity tactical execution; cover tradecraft and emotional walls at maximum strain.',
+      syntacticRegister: 'Zero-fat kinetic prose; short paragraphs, clipped subject-verb-object verbs.',
+      allowUnmaskedProfiles: false
+    },
+    '5-Ignition': {
+      defaultCheckpoint: '5-The Summit',
+      povConstraint: 'Unrefracted alignment of Objective, Character, and Reader realities at Ground Zero (The Big Bang).',
+      syntacticRegister: 'Unified, unrefracted clarity; internal thought and physical action align without irony or mask.',
+      allowUnmaskedProfiles: true
+    }
+  }
+};
+
 export class StoryDB {
   constructor() {
     this.state = this.createEmptyState();
@@ -28,11 +80,13 @@ export class StoryDB {
 
   createEmptyState() {
     return {
-      schema_version: '1.1',
+      schema_version: '2.1',
       novel: {
         NOV_01: {
           timestamp: new Date().toISOString(),
           title: 'Untitled Story',
+          framework: 'The Signal-to-Source Architecture',
+          total_active_span: '',
           notes: '',
           description_detail: ''
         }
@@ -57,19 +111,40 @@ export class StoryDB {
     }
 
     const next = {
-      schema_version: rawObj.schema_version || '1.1',
-      novel: rawObj.novel && Object.keys(rawObj.novel).length ? rawObj.novel : base.novel,
-      characters: rawObj.characters || {},
-      acts: rawObj.acts || {},
-      chapters: rawObj.chapters || {},
-      scenes: rawObj.scenes || {},
-      scene_subs: rawObj.scene_subs || {},
-      beats: rawObj.beats || {},
-      layers: rawObj.layers || {},
-      timeline: rawObj.timeline || {},
-      rules: rawObj.rules || {},
-      blocks: rawObj.blocks || {}
+      schema_version: '2.1',
+      novel: {},
+      characters: {},
+      acts: {},
+      chapters: {},
+      scenes: {},
+      scene_subs: {},
+      beats: {},
+      layers: {},
+      timeline: {},
+      rules: {},
+      blocks: {}
     };
+
+    for (const table of Object.keys(TABLE_CONFIG)) {
+      const sourceTable = rawObj[table] && typeof rawObj[table] === 'object' ? rawObj[table] : {};
+      const defaults = this.getDefaultTemplate(table);
+      for (const [pk, rec] of Object.entries(sourceTable)) {
+        next[table][pk] = {
+          ...defaults,
+          ...rec,
+          gates: table === 'scenes'
+            ? { ...defaults.gates, ...(rec.gates || {}) }
+            : undefined
+        };
+        if (table !== 'scenes') {
+          delete next[table][pk].gates;
+        }
+      }
+    }
+
+    if (!Object.keys(next.novel).length) {
+      next.novel = base.novel;
+    }
 
     this.state = next;
     this.dirty = false;
@@ -156,7 +231,6 @@ export class StoryDB {
     }
     delete this.state[table][pk];
 
-    // Clear linked_pk references on blocks if target tree node was deleted
     for (const blk of Object.values(this.state.blocks)) {
       if (blk.linked_pk === pk) {
         blk.linked_pk = '';
@@ -167,22 +241,33 @@ export class StoryDB {
   }
 
   getDefaultTemplate(table) {
-    const novelPK = Object.keys(this.state.novel)[0] || 'NOV_01';
-    const firstAct = Object.keys(this.state.acts)[0] || '';
-    const firstChp = Object.keys(this.state.chapters)[0] || '';
-    const firstSc = Object.keys(this.state.scenes)[0] || '';
+    const novelPK = Object.keys(this.state?.novel || {})[0] || 'NOV_01';
+    const firstAct = Object.keys(this.state?.acts || {})[0] || '';
+    const firstChp = Object.keys(this.state?.chapters || {})[0] || '';
+    const firstSc = Object.keys(this.state?.scenes || {})[0] || '';
 
     switch (table) {
       case 'novel':
-        return { title: 'New Novel', notes: '', description_detail: '' };
+        return {
+          title: 'New Novel',
+          framework: 'The Signal-to-Source Architecture',
+          total_active_span: '',
+          notes: '',
+          description_detail: ''
+        };
       case 'characters':
         return {
+          // Tier 2 Public Cover vs. Firewalled Unmasked Identity
           legal_name: '',
           primary_alias_operational_name: 'New Character',
           callsigns_handles: '',
           role_archetype: '',
           public_occupation_cover_identity: '',
           true_affiliation_faction: '',
+          unmask_checkpoint: '5-The Summit',
+          emotional_stance: '',
+          active_tells: [],
+          // Dossier & Physical Forensics
           age_dob: '',
           education_credentials: '',
           back_story: '',
@@ -205,9 +290,37 @@ export class StoryDB {
         return {
           title: 'New Scene',
           target: firstChp,
-          scene_number: Object.keys(this.state.scenes).length + 1,
-          character_tags: [],
+          scene_number: Object.keys(this.state?.scenes || {}).length + 1,
+          // Overarching Timeline & Stage Coordinates
+          climb_checkpoint: '2-Starting the Ascent',
+          stage: '1-Shoreline',
+          story_clock: '',
           timeline_tag: '',
+          location: '',
+          target_words: 900,
+          // POV & Entities
+          pov_character_tag: '',
+          character_tags: [],
+          // Dual-Channel & Discovery Loop
+          syntactic_register: 'Long, unhurried cover cadence; bury subtle physical anomalies inside routine descriptions.',
+          altitude_vector: '',
+          discovery_q1: '',
+          discovery_d: '',
+          discovery_a: '',
+          discovery_q2: '',
+          claim_subjective: '',
+          displacement_objective: '',
+          prose_devices: [],
+          // Tier 3 AI Information Firewall
+          allowed_pov_knowledge: [],
+          forbidden_leaks: [],
+          // Diagnostic Gates
+          gates: {
+            echo_test: false,
+            action_only_test: false,
+            altitude_test: false,
+            speculation_boundary: false
+          },
           description_detail: '',
           notes: ''
         };
@@ -217,7 +330,7 @@ export class StoryDB {
         return {
           title: 'New Beat',
           target: firstSc,
-          sort_index: Object.keys(this.state.beats).length + 1,
+          sort_index: Object.keys(this.state?.beats || {}).length + 1,
           timeline_tag: '',
           description_detail: '',
           notes: ''
@@ -227,8 +340,13 @@ export class StoryDB {
           title: 'New Clue / Layer',
           target: firstSc,
           layer_type: 'Clue',
+          loop_id: '',
+          domain: 'Physical/Field',
+          visibility_scope: 'objective_only',
+          raw_displacement: '',
+          surface_claim: '',
           beat_tag: '',
-          sort_index: Object.keys(this.state.layers).length + 1,
+          sort_index: Object.keys(this.state?.layers || {}).length + 1,
           timeline_tag: '',
           character_tags_aware: [],
           description_detail: '',
@@ -237,8 +355,14 @@ export class StoryDB {
       case 'timeline':
         return {
           title: 'New Timeline Anchor',
-          sort_index: (Object.keys(this.state.timeline).length + 1) * 10,
+          sort_index: (Object.keys(this.state?.timeline || {}).length + 1) * 10,
+          climb_checkpoint: '2-Starting the Ascent',
           timeline_position: '',
+          story_clock: '',
+          elapsed_window: '',
+          protagonist_track: '',
+          antagonist_track: '',
+          system_pulse: '',
           target: '',
           description_detail: '',
           notes: ''
@@ -247,18 +371,21 @@ export class StoryDB {
         return {
           title: 'New Story Rule',
           target: novelPK,
-          category: 'Structural',
+          category: 'Signal-to-Source Law',
           description_detail: '',
           notes: ''
         };
       case 'blocks':
         return {
           title: 'New Logic Block',
-          sort_index: (Object.keys(this.state.blocks).length + 1) * 10,
+          sort_index: (Object.keys(this.state?.blocks || {}).length + 1) * 10,
+          climb_checkpoint: '2-Starting the Ascent',
+          stage: '1-Shoreline',
           timeline_tag: '',
           structural_type: 'Unassigned',
           parent_target: '',
           linked_pk: '',
+          pov_character_tag: '',
           character_tags: [],
           trigger_input: '',
           friction_constraint: '',
@@ -315,7 +442,6 @@ export class StoryDB {
     const neededTable = parentTableMap[targetTable];
     if (!neededTable) return novelPK;
 
-    // Look backward in the Blueprint flow for the nearest promoted parent of the needed tier
     for (let i = idx - 1; i >= 0; i--) {
       const candidate = sorted[i];
       if (candidate.linked_pk) {
@@ -326,7 +452,6 @@ export class StoryDB {
       }
     }
 
-    // Fallback to most recent record in that parent table
     const keys = Object.keys(this.state[neededTable] || {});
     return keys.length ? keys[keys.length - 1] : '';
   }
@@ -362,8 +487,17 @@ export class StoryDB {
     };
 
     if (targetTable === 'scenes') {
+      const stage = blk.stage || '1-Shoreline';
+      const stageRule = SIGNAL_TO_SOURCE_CONFIG.stageRules[stage];
+      payload.climb_checkpoint = blk.climb_checkpoint || stageRule?.defaultCheckpoint || '2-Starting the Ascent';
+      payload.stage = stage;
+      payload.syntactic_register = stageRule?.syntacticRegister || '';
+      payload.pov_character_tag = blk.pov_character_tag || '';
       payload.character_tags = Array.isArray(blk.character_tags) ? [...blk.character_tags] : [];
       payload.timeline_tag = blk.timeline_tag || '';
+      if (blk.trigger_input) payload.discovery_q1 = blk.trigger_input;
+      if (blk.friction_constraint) payload.displacement_objective = blk.friction_constraint;
+      if (blk.state_change) payload.discovery_a = blk.state_change;
     } else if (targetTable === 'scene_subs' || targetTable === 'beats') {
       payload.timeline_tag = blk.timeline_tag || '';
     }
@@ -441,6 +575,143 @@ export class StoryDB {
     };
   }
 
+  isCharacterCoverActive(charRec, stage) {
+    if (!charRec) return false;
+    const stageRule = SIGNAL_TO_SOURCE_CONFIG.stageRules[stage];
+    if (stageRule?.allowUnmaskedProfiles) return false;
+    const legal = (charRec.legal_name || '').trim();
+    const alias = (charRec.primary_alias_operational_name || '').trim();
+    return Boolean(legal && alias && legal.toLowerCase() !== alias.toLowerCase());
+  }
+
+  compileSceneAIPacket(scPK) {
+    const sc = this.getRecord('scenes', scPK);
+    if (!sc) throw new Error(`Scene ${scPK} not found in StoryDB.`);
+
+    const stage = sc.stage || '1-Shoreline';
+    const stageRule =
+      SIGNAL_TO_SOURCE_CONFIG.stageRules[stage] ||
+      SIGNAL_TO_SOURCE_CONFIG.stageRules['1-Shoreline'];
+
+    const tmSlot = sc.timeline_tag ? this.getRecord('timeline', sc.timeline_tag) : null;
+    const effectiveCheckpoint = sc.climb_checkpoint || tmSlot?.climb_checkpoint || stageRule.defaultCheckpoint;
+    const effectiveClock = sc.story_clock || tmSlot?.story_clock || tmSlot?.timeline_position || 'Unassigned';
+
+    // Gather POV + active entities without duplicates
+    const entityPKs = Array.from(
+      new Set([sc.pov_character_tag, ...(sc.character_tags || [])].filter(Boolean))
+    );
+    const activeEntities = entityPKs
+      .map((pk) => ({ pk, rec: this.getRecord('characters', pk) }))
+      .filter((item) => Boolean(item.rec));
+
+    // Gather clues/layers targeting this scene
+    const activeLayers = Object.entries(this.state.layers || {})
+      .filter(([, lyr]) => lyr.target === scPK)
+      .map(([pk, rec]) => ({ pk, rec }));
+
+    // Build automatic Information Firewall
+    const autoForbidden = new Set(sc.forbidden_leaks || []);
+    for (const { rec } of activeEntities) {
+      if (this.isCharacterCoverActive(rec, stage)) {
+        autoForbidden.add(
+          `DO NOT reveal or hint that ${rec.primary_alias_operational_name} is ${rec.legal_name}.`
+        );
+        if (rec.true_affiliation_faction) {
+          autoForbidden.add(
+            `DO NOT expose ${rec.primary_alias_operational_name}'s true affiliation (${rec.true_affiliation_faction}).`
+          );
+        }
+      }
+    }
+
+    const lines = [
+      '# ==========================================',
+      `# COMPILED AI CONSUMPTION PACKET — ${scPK}`,
+      '# ==========================================',
+      '',
+      'tier_1_active_rules:',
+      `  stage: ${JSON.stringify(stage)}`,
+      `  climb_checkpoint: ${JSON.stringify(effectiveCheckpoint)}`,
+      `  pov_constraint: ${JSON.stringify(stageRule.povConstraint)}`,
+      `  syntactic_register: ${JSON.stringify(sc.syntactic_register || stageRule.syntacticRegister)}`,
+      '  speculation_boundary: "STRICT — Separate raw sensor/physical facts into standalone declarative sentences apart from character excuses."',
+      '  action_only_requirement: "Physical actions and telemetry must carry the scene turn if all dialogue and thought are stripped."',
+      '',
+      'tier_2_canon_slice:',
+      `  scene_title: ${JSON.stringify(sc.title || '')}`,
+      `  story_clock: ${JSON.stringify(effectiveClock)}`,
+      `  location: ${JSON.stringify(sc.location || '')}`,
+      `  pov_character: ${JSON.stringify(sc.pov_character_tag || 'Unassigned')}`,
+      `  target_words: ${Number(sc.target_words) || 900}`
+    ];
+
+    if (sc.claim_subjective || sc.displacement_objective) {
+      lines.push('  dual_channel_plan:');
+      lines.push(`    the_claim_subjective: ${JSON.stringify(sc.claim_subjective || '')}`);
+      lines.push(`    the_displacement_objective: ${JSON.stringify(sc.displacement_objective || '')}`);
+    }
+
+    lines.push('  active_entities:');
+    if (!activeEntities.length) {
+      lines.push('    []');
+    } else {
+      for (const { pk, rec } of activeEntities) {
+        const underCover = this.isCharacterCoverActive(rec, stage);
+        const maskName = underCover
+          ? rec.primary_alias_operational_name
+          : (rec.legal_name || rec.primary_alias_operational_name);
+        const roleLabel = underCover
+          ? (rec.public_occupation_cover_identity || rec.role_archetype)
+          : `${rec.role_archetype} | ${rec.true_affiliation_faction}`;
+
+        const tells = Array.isArray(rec.active_tells) && rec.active_tells.length
+          ? rec.active_tells
+          : (rec.distinguishing_marks_scars_tells ? [rec.distinguishing_marks_scars_tells] : []);
+
+        lines.push(`    - id: ${JSON.stringify(pk)}`);
+        lines.push(`      active_mask: ${JSON.stringify(`${maskName} (${roleLabel || 'Role Unset'})`)}`);
+        lines.push(`      emotional_stance: ${JSON.stringify(rec.emotional_stance || rec.default_facial_expression_demeanor || '')}`);
+        lines.push(`      active_tells: ${JSON.stringify(tells)}`);
+      }
+    }
+
+    lines.push('  active_clues:');
+    if (!activeLayers.length) {
+      lines.push('    []');
+    } else {
+      for (const { pk, rec } of activeLayers) {
+        lines.push(`    - id: ${JSON.stringify(pk)}`);
+        lines.push(`      domain: ${JSON.stringify(rec.domain || 'Physical/Field')}`);
+        lines.push(`      visibility_scope: ${JSON.stringify(rec.visibility_scope || 'objective_only')}`);
+        lines.push(`      raw_displacement: ${JSON.stringify(rec.raw_displacement || rec.description_detail || '')}`);
+        lines.push(`      surface_claim: ${JSON.stringify(rec.surface_claim || '')}`);
+      }
+    }
+
+    lines.push('');
+    lines.push('tier_3_information_firewall:');
+    lines.push('  allowed_pov_knowledge:');
+    if (Array.isArray(sc.allowed_pov_knowledge) && sc.allowed_pov_knowledge.length) {
+      for (const item of sc.allowed_pov_knowledge) {
+        lines.push(`    - ${JSON.stringify(item)}`);
+      }
+    } else {
+      lines.push('    - "Only what is directly observed through physical sensory telemetry in this scene."');
+    }
+
+    lines.push('  forbidden_leaks:');
+    if (autoForbidden.size) {
+      for (const item of autoForbidden) {
+        lines.push(`    - ${JSON.stringify(item)}`);
+      }
+    } else {
+      lines.push('    []');
+    }
+
+    return lines.join('\n');
+  }
+
   auditIntegrity() {
     const issues = [];
 
@@ -472,8 +743,16 @@ export class StoryDB {
       }
     }
 
-    // 2. Check character tag references
+    // 2. Check character tag references & Signal-to-Source firewall leaks
     for (const [pk, sc] of Object.entries(this.state.scenes || {})) {
+      if (sc.pov_character_tag && !this.state.characters?.[sc.pov_character_tag]) {
+        issues.push({
+          severity: 'error',
+          pk,
+          message: `${pk} references missing POV character "${sc.pov_character_tag}".`
+        });
+      }
+
       for (const cTag of sc.character_tags || []) {
         if (!this.state.characters?.[cTag]) {
           issues.push({
@@ -483,7 +762,34 @@ export class StoryDB {
           });
         }
       }
+
+      // Leak Check: Flag if pre-Ignition scene leaks a firewalled legal_name in allowed_pov_knowledge
+      const stage = sc.stage || '1-Shoreline';
+      const povKnowledgeBlob = (sc.allowed_pov_knowledge || []).join(' ').toLowerCase();
+      if (povKnowledgeBlob) {
+        for (const [cPK, charRec] of Object.entries(this.state.characters || {})) {
+          if (this.isCharacterCoverActive(charRec, stage)) {
+            const legalName = (charRec.legal_name || '').trim().toLowerCase();
+            if (legalName && povKnowledgeBlob.includes(legalName)) {
+              issues.push({
+                severity: 'error',
+                pk,
+                message: `FIREWALL LEAK in ${pk} (${stage}): allowed_pov_knowledge exposes firewalled identity "${charRec.legal_name}" (${cPK}) before 5-The Summit.`
+              });
+            }
+          }
+        }
+      }
+
+      if (!sc.story_clock && !sc.timeline_tag) {
+        issues.push({
+          severity: 'warning',
+          pk,
+          message: `${pk} has neither a story_clock nor a linked timeline_tag (TM_##).`
+        });
+      }
     }
+
     for (const [pk, lyr] of Object.entries(this.state.layers || {})) {
       for (const cTag of lyr.character_tags_aware || []) {
         if (!this.state.characters?.[cTag]) {

@@ -1,4 +1,4 @@
-# StoryEngine v1.1 — User Manual
+# StoryEngine v2.1 — User Manual
 
 StoryEngine is a zero-backend, browser-based relational story outliner and Markdown drafting environment. All application logic runs locally in your browser while your story data stays on your own disk in open, human-readable formats.
 
